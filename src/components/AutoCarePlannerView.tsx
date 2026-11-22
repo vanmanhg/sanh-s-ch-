@@ -33,6 +33,10 @@ import {
   loadTelemetryReadings,
   saveTelemetryReading
 } from '../utils/soilTrendData';
+import {
+  dispatchWorkboxPushNotification,
+  syncWateringScheduleToWorkboxSW
+} from '../utils/workboxPushManager';
 
 interface CarePlan {
   id: number;
@@ -85,7 +89,10 @@ export const AutoCarePlannerView: React.FC = () => {
     waterPlant,
     dailyWateringReminder,
     updateDailyWateringReminder,
-    triggerDailyWateringNotification
+    triggerDailyWateringNotification,
+    pushNotificationPermission,
+    requestPushPermission,
+    triggerWorkboxBackgroundCheck
   } = useApp();
 
   const [activeSubTab, setActiveSubTab] = useState<'create' | 'tasks' | 'plans' | 'trends'>('create');
@@ -120,10 +127,8 @@ export const AutoCarePlannerView: React.FC = () => {
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [generatedPlan, setGeneratedPlan] = useState<Partial<CarePlan> | null>(null);
 
-  // Notification status
-  const [hasNotificationPermission, setHasNotificationPermission] = useState<boolean>(() => {
-    return typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted';
-  });
+  // Notification status synced from AppContext Workbox push permission
+  const hasNotificationPermission = pushNotificationPermission === 'granted';
 
   const QUICK_PLANTS = [
     { name: 'Cà Chua Bi', category: 'vegetable', sun: 'full_sun', loc: 'Sân thượng đón nắng' },
@@ -178,18 +183,53 @@ export const AutoCarePlannerView: React.FC = () => {
     }
   };
 
+  // Sync pending scheduled care tasks with Workbox Service Worker whenever tasks change
+  useEffect(() => {
+    const pendingTasks = tasks
+      .filter(task => task.status === 'pending')
+      .map(task => ({
+        id: task.id,
+        title: task.title,
+        plantName: task.plantName,
+        scheduledDate: task.scheduledDate,
+        taskType: task.taskType,
+      }));
+    syncWateringScheduleToWorkboxSW({
+      enabled: dailyWateringReminder.enabled,
+      time: dailyWateringReminder.time,
+      lastTriggeredDate: dailyWateringReminder.lastTriggeredDate,
+      duePlants: plantsDueForWatering.map(p => ({
+        id: p.id,
+        name: p.name,
+        soilMoisturePercent: p.soilMoisturePercent,
+        recommendedWaterAmount: p.recommendedWaterAmount,
+      })),
+      pendingTasks,
+    }).catch(() => {});
+  }, [tasks, dailyWateringReminder.enabled, dailyWateringReminder.time, dailyWateringReminder.lastTriggeredDate, plantsDueForWatering]);
+
   const handleRequestNotification = async () => {
     if (!('Notification' in window)) {
       showNotice('error', 'Trình duyệt không hỗ trợ Web Notification.');
       return;
     }
-    const perm = await Notification.requestPermission();
-    if (perm === 'granted') {
-      setHasNotificationPermission(true);
-      new Notification('🌾 Nông Trợ Xanh AI - Kế Hoạch Chăm Sóc', {
-        body: 'Hệ thống thông báo nhắc nhở tự động đã sẵn sàng!',
-        icon: '/icon.svg'
-      });
+    const granted = await requestPushPermission();
+    if (granted) {
+      await dispatchWorkboxPushNotification(
+        {
+          category: 'watering',
+          title: '🌾 Nông Trợ Xanh AI - Lịch Tưới & Chăm Sóc',
+          body: 'Thông báo đẩy Workbox Service Worker đã sẵn sàng nhắc lịch tưới nước hàng ngày!',
+          tag: 'nongtro-care-ready',
+          targetTab: 'care-planner',
+          url: '/?tab=care-planner',
+          level: 'info',
+        },
+        { preferServerWebPush: true }
+      );
+      showNotice('success', 'Đã bật thông báo đẩy qua Workbox Service Worker.');
+    } else {
+      showNotice('error', 'Vui lòng cho phép quyền Thông báo trong trình duyệt.');
     }
   };
 
@@ -341,10 +381,12 @@ export const AutoCarePlannerView: React.FC = () => {
   };
 
   const handleSendDailyWateringReminderNow = async () => {
-    await triggerDailyWateringNotification(true);
-    if (plantsDueForWatering.length > 0) {
-      showNotice('success', `Đã gửi thông báo nhắc tưới nước cho ${plantsDueForWatering.length} cây đang cần nước.`);
-    } else {
+    const sent = await triggerDailyWateringNotification(true);
+    const swRes = await triggerWorkboxBackgroundCheck(true);
+    if (plantsDueForWatering.length > 0 || swRes.wateringSent) {
+      const dueCount = Math.max(plantsDueForWatering.length, tasks.filter(tk => tk.status === 'pending').length);
+      showNotice('success', `Đã gửi thông báo nhắc tưới nước cho ${dueCount} công việc đến hạn.`);
+    } else if (!sent) {
       showNotice('success', 'Đã gửi thông báo kiểm tra: tất cả cây trong vườn hiện đều đủ độ ẩm.');
     }
   };

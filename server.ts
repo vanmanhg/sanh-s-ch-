@@ -3,7 +3,7 @@ import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
   createCarePlan,
   getUserCarePlans,
@@ -13,8 +13,41 @@ import {
   deleteCarePlan,
 } from './src/db/carePlans.ts';
 import { getOrCreateUser } from './src/db/users.ts';
+import * as webpush from 'web-push';
 
 dotenv.config();
+
+// Initialize Web Push (VAPID) for Workbox Service Worker Push Notifications
+const vapidPublicKey = process.env.VAPID_PUBLIC_KEY?.trim();
+const vapidPrivateKey = process.env.VAPID_PRIVATE_KEY?.trim();
+const vapidKeys =
+  vapidPublicKey && vapidPrivateKey
+    ? { publicKey: vapidPublicKey, privateKey: vapidPrivateKey }
+    : webpush.generateVAPIDKeys();
+
+const vapidSubject = process.env.VAPID_SUBJECT?.trim() || 'mailto:support@nongtroxanh.ai';
+webpush.setVapidDetails(vapidSubject, vapidKeys.publicKey, vapidKeys.privateKey);
+
+interface StoredPushRecord {
+  subscription: webpush.PushSubscription;
+  weatherConfig?: {
+    enabled: boolean;
+    city: string;
+    lat: number;
+    lng: number;
+    thresholds: Record<string, number>;
+  };
+  wateringSchedule?: {
+    enabled: boolean;
+    time: string;
+    lastTriggeredDate: string | null;
+    duePlants: Array<{ id: string; name: string }>;
+    pendingTasks: Array<{ id: number; title: string; plantName?: string; scheduledDate: string }>;
+  };
+  updatedAt: string;
+}
+
+const pushSubscriptions = new Map<string, StoredPushRecord>();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -33,6 +66,93 @@ const ai = new GoogleGenAI({
     },
   },
 });
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const extractGeminiErrorStatus = (error: any): number => {
+  if (typeof error?.status === 'number') return error.status;
+  const msg = String(error?.message || '');
+  if (msg.includes('503') || msg.includes('UNAVAILABLE')) return 503;
+  if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) return 429;
+  if (msg.includes('403') || msg.includes('PERMISSION_DENIED')) return 403;
+  if (msg.includes('400') || msg.includes('API_KEY_INVALID')) return 400;
+  if (msg.includes('404') || msg.includes('NOT_FOUND')) return 404;
+  return 500;
+};
+
+const isTransientGeminiError = (error: any): boolean => {
+  const status = extractGeminiErrorStatus(error);
+  const msg = String(error?.message || '').toUpperCase();
+  return (
+    status === 503 ||
+    status === 429 ||
+    status === 500 ||
+    msg.includes('UNAVAILABLE') ||
+    msg.includes('HIGH DEMAND') ||
+    msg.includes('DEADLINE_EXCEEDED') ||
+    msg.includes('ECONNRESET') ||
+    msg.includes('ETIMEDOUT')
+  );
+};
+
+async function generateContentWithRetry(params: {
+  contents: any;
+  config?: any;
+  primaryModel?: string;
+  fallbackModel?: string;
+}) {
+  if (!apiKey) {
+    const missingKeyErr: any = new Error('GEMINI_API_KEY chưa được cấu hình trên máy chủ.');
+    missingKeyErr.status = 400;
+    throw missingKeyErr;
+  }
+
+  const primaryModel = params.primaryModel || 'gemini-4-hydrogen';
+  const fallbackModel = params.fallbackModel || 'gemini-3.1-flash-lite';
+  const modelsToTry = [primaryModel, fallbackModel];
+  let lastError: any = null;
+
+  for (const model of modelsToTry) {
+    const maxAttempts = model === primaryModel ? 2 : 2;
+    const effectiveConfig =
+      model === 'gemini-4-hydrogen' && !params.config?.thinkingConfig
+        ? {
+            ...(params.config || {}),
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          }
+        : params.config;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        return await ai.models.generateContent({
+          model,
+          contents: params.contents,
+          config: effectiveConfig,
+        });
+      } catch (err: any) {
+        lastError = err;
+        if (!isTransientGeminiError(err)) {
+          throw err;
+        }
+        if (attempt < maxAttempts) {
+          await sleep(700 * attempt + Math.floor(Math.random() * 250));
+        }
+      }
+    }
+  }
+
+  throw lastError;
+}
+
+function parseGeminiJsonResponse<T = any>(rawText: string | undefined): T {
+  const trimmed = (rawText || '{}').trim();
+  const stripped = trimmed
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  return JSON.parse(stripped || '{}') as T;
+}
 
 const SYSTEM_INSTRUCTION_EXPERT = `Bạn là Bác Sĩ Cây Trồng & Kỹ Sư Nông Nghiệp Cấp Cao (Dr. Green / Nông Trợ Xanh AI).
 Bạn có hơn 20 năm kinh nghiệm trong lĩnh vực làm vườn đô thị, hoa kiểng, cây ăn trái, lúa nước và nông nghiệp hữu cơ sạch tại Việt Nam và Đông Nam Á.
@@ -78,9 +198,8 @@ app.post('/api/gemini/chat', async (req, res) => {
     }
 
     const targetLangLabel = CHAT_LANGUAGE_LABELS[String(language)] || CHAT_LANGUAGE_LABELS.vi;
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: contents,
+    const response = await generateContentWithRetry({
+      contents,
       config: {
         systemInstruction: `${SYSTEM_INSTRUCTION_EXPERT}\nHãy trả lời câu hỏi này bằng ngôn ngữ: ${targetLangLabel}.`,
       },
@@ -90,8 +209,8 @@ app.post('/api/gemini/chat', async (req, res) => {
     return res.json({ reply });
   } catch (error: any) {
     console.error('Error in /api/gemini/chat:', error);
-    // Intelligent fallback advice for common farming context if offline or API key missing
-    return res.status(500).json({
+    const statusCode = extractGeminiErrorStatus(error);
+    return res.status(statusCode).json({
       error: 'Không thể kết nối đến AI nông nghiệp.',
       fallbackReply: 'Bác sĩ cây trồng lưu ý: Hãy kiểm tra độ ẩm của đất trước khi tưới, đảm bảo chậu thoát nước tốt và cách ly cây bệnh để tránh lây lan sang các cây khỏe mạnh.',
       details: error?.message,
@@ -102,7 +221,14 @@ app.post('/api/gemini/chat', async (req, res) => {
 // 2. Identify Plant from Image
 app.post('/api/gemini/identify', async (req, res) => {
   try {
-    const { imageBase64, mimeType: requestedMimeType = 'image/jpeg' } = req.body;
+    const {
+      imageBase64,
+      mimeType: requestedMimeType = 'image/jpeg',
+      language = 'vi',
+      focusPart,
+      userHint,
+    } = req.body;
+
     if (!imageBase64 || typeof imageBase64 !== 'string') {
       return res.status(400).json({ error: 'Thiếu dữ liệu hình ảnh.' });
     }
@@ -111,15 +237,27 @@ app.post('/api/gemini/identify', async (req, res) => {
     const detectedMimeType = dataUriMatch?.[1] || requestedMimeType || 'image/jpeg';
     const cleanBase64 = imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
 
-    if (!cleanBase64 || cleanBase64.length < 32) {
-      return res.status(400).json({ error: 'Dữ liệu ảnh không hợp lệ. Vui lòng chụp hoặc tải ảnh rõ nét hơn.' });
+    if (!cleanBase64 || cleanBase64.length < 100) {
+      return res.status(400).json({
+        error: 'Dữ liệu ảnh không hợp lệ hoặc bị trống. Vui lòng chụp lại ảnh rõ nét hơn.',
+      });
     }
 
-    const prompt = `Bạn là Chuyên gia Thực vật học và Kỹ sư Nông nghiệp đô thị.
-Hãy quan sát kỹ hình ảnh cây trồng này (lá, thân, hoa, quả, dáng cây) để nhận diện chính xác loài cây và đưa ra hướng dẫn chăm sóc cơ bản rõ ràng bằng Tiếng Việt.`;
+    const targetLangLabel = CHAT_LANGUAGE_LABELS[String(language)] || CHAT_LANGUAGE_LABELS.vi;
+    const focusContext = focusPart ? `Người dùng đang chụp cận cảnh phần: ${String(focusPart)}.` : '';
+    const hintContext = userHint ? `Gợi ý thêm từ người trồng: "${String(userHint).slice(0, 200)}".` : '';
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+    const prompt = `Bạn là Chuyên gia Thực vật học (Plant Taxonomist) & Kỹ sư Nông nghiệp đô thị giàu kinh nghiệm.
+Hãy phân tích hình thái học thực vật chi tiết trong bức ảnh được cung cấp:
+1. Kiểm tra xem ảnh có đủ rõ để nhìn thấy đặc điểm cây/lá/thân/hoa/quả hay không (đặt isPlant = false nếu ảnh hoàn toàn tối đen, mờ nhòe hoàn toàn, hoặc không có thực vật).
+2. Quan sát kỹ hình dạng phiến lá, gân lá, mép lá (nguyên/răng cưa/xẻ thùy), cách mọc lá (mọc đối/mọc cách/hoa thị), cuống lá, thân/vỏ, gai/tua cuốn, hoa hoặc quả để PHÂN BIỆT CHÍNH XÁC loài cây (đặc biệt phân biệt giữa các loài cây nhiệt đới, rau màu, cây ăn trái, cây cảnh nội thất dễ nhầm lẫn).
+3. Nêu rõ các dấu hiệu hình thái nhận dạng được trong ảnh (identifyingFeatures), mức độ tự tin (confidence 0-100), và liệt kê 2-3 loài tương đồng dễ nhầm lẫn kèm điểm khác biệt giúp người dùng phân biệt (possibleMatches).
+4. Nếu ảnh chỉ thấy một góc nhỏ hoặc chưa chắc chắn 100% (confidence < 75), vẫn đưa ra dự đoán hợp lý nhất VÀ ghi rõ trong uncertainReason cần chụp thêm bộ phận nào (ví dụ: mặt dưới lá, hoa, quả, hoặc toàn thân) để phân biệt dứt khoát.
+${focusContext}
+${hintContext}
+Hãy trả lời toàn bộ nội dung bằng ngôn ngữ: ${targetLangLabel}.`;
+
+    const response = await generateContentWithRetry({
       contents: {
         parts: [
           {
@@ -136,10 +274,47 @@ Hãy quan sát kỹ hình ảnh cây trồng này (lá, thân, hoa, quả, dáng
         responseSchema: {
           type: Type.OBJECT,
           properties: {
-            name: { type: Type.STRING, description: 'Tên tiếng Việt thông dụng của cây trồng' },
-            scientificName: { type: Type.STRING, description: 'Tên khoa học chuẩn quốc tế' },
+            isPlant: {
+              type: Type.BOOLEAN,
+              description: 'True nếu nhận ra thực vật/cây trồng trong ảnh, False nếu ảnh đen/mờ/không phải cây',
+            },
+            confidence: {
+              type: Type.INTEGER,
+              description: 'Độ tin cậy nhận diện loài cây từ 0 đến 100',
+            },
+            name: { type: Type.STRING, description: 'Tên thông dụng chính xác nhất của loài cây theo ngôn ngữ yêu cầu' },
+            scientificName: { type: Type.STRING, description: 'Tên khoa học chuẩn Latin (Genus species)' },
             family: { type: Type.STRING, description: 'Họ thực vật' },
-            description: { type: Type.STRING, description: 'Mô tả ngắn gọn 2-3 câu về đặc điểm nhận dạng và giá trị của cây' },
+            description: {
+              type: Type.STRING,
+              description: 'Mô tả ngắn gọn 2-3 câu về đặc điểm nhận dạng nổi bật và công dụng/giá trị của cây',
+            },
+            identifyingFeatures: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: '2-4 đặc điểm hình thái quan sát trực tiếp từ ảnh (kiểu lá, gân lá, thân, hoa/quả)',
+            },
+            possibleMatches: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  name: { type: Type.STRING },
+                  scientificName: { type: Type.STRING },
+                  confidence: { type: Type.INTEGER },
+                  differenceHint: {
+                    type: Type.STRING,
+                    description: 'Điểm khác biệt ngắn gọn để phân biệt loài này với loài chính',
+                  },
+                },
+                required: ['name', 'scientificName', 'confidence', 'differenceHint'],
+              },
+              description: '2-3 loài cây dễ nhầm lẫn có ngoại hình tương tự để giúp người dùng phân biệt',
+            },
+            uncertainReason: {
+              type: Type.STRING,
+              description: 'Giải thích ngắn gọn nếu độ tin cậy thấp hoặc gợi ý góc chụp rõ hơn để phân biệt chính xác',
+            },
             lightRequirement: { type: Type.STRING, description: 'Nhu cầu ánh sáng cụ thể' },
             waterRequirement: { type: Type.STRING, description: 'Hướng dẫn tưới nước cơ bản' },
             wateringFrequencyDays: { type: Type.INTEGER, description: 'Chu kỳ tưới trung bình tính theo số ngày (1 đến 14)' },
@@ -156,10 +331,14 @@ Hãy quan sát kỹ hình ảnh cây trồng này (lá, thân, hoa, quả, dáng
             },
           },
           required: [
+            'isPlant',
+            'confidence',
             'name',
             'scientificName',
             'family',
             'description',
+            'identifyingFeatures',
+            'possibleMatches',
             'lightRequirement',
             'waterRequirement',
             'wateringFrequencyDays',
@@ -175,22 +354,51 @@ Hãy quan sát kỹ hình ảnh cây trồng này (lá, thân, hoa, quả, dáng
       },
     });
 
-    const raw = (response.text || '{}').trim();
-    const parsed = JSON.parse(raw);
+    const parsed = parseGeminiJsonResponse(response.text);
     return res.json({ result: parsed });
   } catch (error: any) {
     console.error('Error in /api/gemini/identify:', error);
-    return res.status(500).json({
-      error: 'Không thể nhận diện hình ảnh qua AI lúc này. Vui lòng thử lại.',
+    const statusCode = extractGeminiErrorStatus(error);
+    const errorMessage =
+      statusCode === 503 || statusCode === 429
+        ? 'Máy chủ AI nhận diện đang quá tải tạm thời. Vui lòng thử lại sau vài giây.'
+        : statusCode === 403 || statusCode === 400
+        ? 'Chưa thể xác thực dịch vụ AI nhận diện ảnh. Vui lòng kiểm tra cấu hình API key trong Settings > Secrets.'
+        : 'Không thể nhận diện hình ảnh qua AI lúc này. Vui lòng thử chụp hoặc chọn ảnh rõ nét hơn.';
+    return res.status(statusCode).json({
+      error: errorMessage,
       details: error?.message,
     });
   }
 });
 
+const normalizeDiagnosisSeverity = (val: unknown, isHealthy: boolean): 'Khỏe mạnh' | 'Nhẹ' | 'Trung bình' | 'Nghiêm trọng' => {
+  if (isHealthy) return 'Khỏe mạnh';
+  const raw = String(val || '').toLowerCase();
+  if (raw.includes('nghiêm trọng') || raw.includes('severe') || raw.includes('critical') || raw.includes('high') || raw.includes('重度') || raw.includes('重篤')) {
+    return 'Nghiêm trọng';
+  }
+  if (raw.includes('nhẹ') || raw.includes('mild') || raw.includes('low') || raw.includes('light') || raw.includes('轻度') || raw.includes('軽度')) {
+    return 'Nhẹ';
+  }
+  if (raw.includes('khỏe') || raw.includes('healthy') || raw.includes('none')) {
+    return 'Khỏe mạnh';
+  }
+  return 'Trung bình';
+};
+
 // 3. Diagnose Disease & Pest from Image
 app.post('/api/gemini/diagnose', async (req, res) => {
   try {
-    const { imageBase64, mimeType: requestedMimeType = 'image/jpeg', notes, plantContext } = req.body;
+    const {
+      imageBase64,
+      mimeType: requestedMimeType = 'image/jpeg',
+      notes,
+      plantContext,
+      language = 'vi',
+      affectedPart = 'whole',
+    } = req.body;
+
     if (!imageBase64 || typeof imageBase64 !== 'string') {
       return res.status(400).json({ error: 'Thiếu dữ liệu hình ảnh cây trồng.' });
     }
@@ -199,22 +407,46 @@ app.post('/api/gemini/diagnose', async (req, res) => {
     const detectedMimeType = dataUriMatch?.[1] || requestedMimeType || 'image/jpeg';
     const cleanBase64 = imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
 
-    if (!cleanBase64 || cleanBase64.length < 32) {
+    if (!cleanBase64 || cleanBase64.length < 100) {
       return res.status(400).json({ error: 'Dữ liệu ảnh không hợp lệ. Vui lòng chọn hoặc chụp lại ảnh rõ nét.' });
     }
+
+    const targetLangLabel = CHAT_LANGUAGE_LABELS[String(language)] || CHAT_LANGUAGE_LABELS.vi;
+    const partMap: Record<string, string> = {
+      whole: 'Toàn cây / Tán lá chung',
+      leaf: 'Lá cây (mặt trên / mặt dưới)',
+      stem: 'Thân, cành hoặc vỏ cây',
+      root: 'Gốc, cổ rễ hoặc vùng đất quanh gốc',
+      flower_fruit: 'Hoa, nụ hoặc trái/quả',
+    };
+    const partLabel = partMap[String(affectedPart)] || String(affectedPart || 'Toàn cây');
 
     const plantHint = plantContext?.name
       ? `Cây trồng người dùng đã chọn từ vườn: "${plantContext.name}" (${plantContext.scientificName || ''}). Độ ẩm đất hiện tại: ${plantContext.soilMoisturePercent ?? 'không rõ'}%.`
       : '';
 
-    const prompt = `Bạn là Tiến sĩ Bệnh học Thực vật & Chuyên gia Bảo vệ Thực vật hữu cơ.
-Hãy quan sát kỹ hình ảnh lá, thân, cành, gốc hoặc quả trong ảnh để nhận diện loài cây, phát hiện chính xác bệnh hại/sâu hại hoặc tình trạng sinh lý, và lập phác đồ xử lý từng bước rõ ràng bằng Tiếng Việt.
-Nếu cây trông hoàn toàn khỏe mạnh, hãy đặt isHealthy = true, severity = "Khỏe mạnh", và đưa ra các bước chăm sóc duy trì.
+    const prompt = `Bạn là Tiến sĩ Bệnh học Thực vật (Plant Pathologist) & Chuyên gia Bảo vệ Thực vật hữu cơ với 20 năm kinh nghiệm thực địa.
+Hãy kiểm tra và phân tích thật kỹ bức ảnh cây trồng được cung cấp (vùng trọng tâm người dùng chọn: ${partLabel}):
+1. Kiểm tra chất lượng ảnh (isPlantDetected): Đặt false nếu ảnh hoàn toàn tối đen, quá mờ nhòe không nhìn thấy mô thực vật, hoặc không phải cây trồng/bệnh cây. Khi false hoặc confidence < 70, giải thích rõ trong unclearReason cần chụp lại góc nào/điều kiện ánh sáng nào để chẩn đoán chính xác.
+2. Nhận diện loài cây trồng (plantName), xác định chính xác bệnh hại, sâu hại hoặc rối loạn sinh lý/thiếu dinh dưỡng (diseaseName) và nhóm tác nhân gây hại (pathogenType: Nấm, Vi khuẩn, Virus, Côn trùng / Nhện hại, Rối loạn sinh lý / Thiếu dinh dưỡng, hoặc Khỏe mạnh).
+3. Đánh giá CHI TIẾT MỨC ĐỘ ẢNH HƯỞNG (Severity & Impact):
+   - severity: BẮT BUỘC dùng chính xác một trong 4 giá trị tiếng Việt sau để chuẩn hóa hệ thống: "Khỏe mạnh", "Nhẹ", "Trung bình", hoặc "Nghiêm trọng".
+   - affectedAreaPercent: Ước tính phần trăm diện tích mô lá/thân/trái nhìn thấy bị tổn thương (0-100).
+   - spreadRisk: Nguy cơ lây lan ("low", "medium", hoặc "high").
+   - quarantineRecommended: true nếu là bệnh nấm/vi khuẩn/virus hoặc rệp sáp/bọ trĩ dễ lây lan cần cách ly khỏi cây khỏe.
+   - urgencyLevel: Mức độ khẩn cấp xử lý ("urgent", "monitor", hoặc "safe").
+   - impactAssessment: Tóm tắt 1-2 câu đánh giá mức độ ảnh hưởng đến quang hợp, sinh trưởng, rễ và nguy cơ mất năng suất/chết cây nếu không xử lý.
+4. Nếu có bệnh khác có triệu chứng gần giống, liệt kê 1-2 chẩn đoán phân biệt (differentialDiagnoses) kèm dấu hiệu phân biệt để người trồng đối chiếu thêm trên cây thực tế.
+5. Đề xuất PHÁC ĐỒ ĐIỀU TRỊ CỤ THỂ & PHÒNG NGỪA:
+   - treatmentSteps: 3-5 bước xử lý theo trình tự thời gian rõ ràng (tỉa bỏ/cách ly, xử lý sinh học, điều chỉnh nước/dinh dưỡng, theo dõi phục hồi).
+   - organicTreatment: Ưu tiên các biện pháp sinh học & hữu cơ an toàn (Trichoderma, Bacillus subtilis, dầu Neem, xà phòng sinh học, tỏi ớt gừng...).
+   - chemicalTreatment: Chỉ liệt kê hoạt chất BVTV phổ rộng/đặc trị an toàn kèm lưu ý liều lượng và thời gian cách ly (PHI) khi mức độ Trung bình/Nghiêm trọng; nếu cây khỏe mạnh để mảng rỗng [].
+   - prevention: 3-5 biện pháp phòng ngừa tái nhiễm lâu dài (giãn khoảng cách, cắt tỉa thông thoáng, tưới gốc buổi sáng, vệ sinh dụng cụ, luân canh/cải tạo giá thể).
+6. Ngoại trừ trường "severity" (luôn giữ 1 trong 4 chuỗi chuẩn nêu trên), "spreadRisk" ("low"|"medium"|"high"), và "urgencyLevel" ("urgent"|"monitor"|"safe"), toàn bộ nội dung văn bản giải thích phải viết rõ ràng, thực tế bằng ngôn ngữ: ${targetLangLabel}.
 ${plantHint}
 ${notes ? `Ghi chú triệu chứng của người trồng: "${String(notes).slice(0, 500)}"` : ''}`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+    const response = await generateContentWithRetry({
       contents: {
         parts: [
           {
@@ -231,25 +463,66 @@ ${notes ? `Ghi chú triệu chứng của người trồng: "${String(notes).sli
         responseSchema: {
           type: Type.OBJECT,
           properties: {
+            isPlantDetected: {
+              type: Type.BOOLEAN,
+              description: 'True nếu nhìn thấy rõ mô cây trồng/lá/thân/hoa/quả, False nếu ảnh đen/mờ/không phải cây',
+            },
+            unclearReason: {
+              type: Type.STRING,
+              description: 'Giải thích ngắn và hướng dẫn chụp lại nếu ảnh mờ, thiếu sáng hoặc chưa chắc chắn',
+            },
             plantName: { type: Type.STRING, description: 'Tên loại cây trồng nhận diện được' },
             diseaseName: { type: Type.STRING, description: 'Tên bệnh hại, sâu hại hoặc trạng thái khỏe mạnh' },
             pathogenType: {
               type: Type.STRING,
-              description: 'Tác nhân: Nấm, Vi khuẩn, Virus, Côn trùng sâu rầy, Rối loạn sinh lý / Thiếu chất, hoặc Khỏe mạnh',
+              description: 'Nhóm tác nhân: Nấm, Vi khuẩn, Virus, Côn trùng / Sâu rầy, Thiếu dinh dưỡng / Sinh lý, hoặc Khỏe mạnh',
             },
             severity: {
               type: Type.STRING,
-              description: 'Mức độ: Nhẹ, Trung bình, Nghiêm trọng, hoặc Khỏe mạnh',
+              description: 'BẮT BUỘC một trong 4 giá trị: "Khỏe mạnh", "Nhẹ", "Trung bình", "Nghiêm trọng"',
             },
-            confidence: { type: Type.INTEGER, description: 'Độ tin cậy từ 50 đến 99' },
+            confidence: { type: Type.INTEGER, description: 'Độ tin cậy nhận diện từ 0 đến 99' },
             isHealthy: { type: Type.BOOLEAN, description: 'True nếu cây khỏe mạnh không có bệnh' },
-            urgencyLevel: { type: Type.STRING, description: 'Khẩn cấp, Theo dõi, hoặc An toàn' },
+            affectedAreaPercent: {
+              type: Type.INTEGER,
+              description: 'Ước lượng phần trăm bề mặt mô cây bị ảnh hưởng nhìn thấy trong ảnh (0-100)',
+            },
+            impactAssessment: {
+              type: Type.STRING,
+              description: 'Đánh giá ngắn tác động của bệnh lên khả năng quang hợp, phát triển và nguy cơ nếu chậm xử lý',
+            },
+            spreadRisk: {
+              type: Type.STRING,
+              description: 'Nguy cơ lây lan: "low", "medium", hoặc "high"',
+            },
+            quarantineRecommended: {
+              type: Type.BOOLEAN,
+              description: 'True nếu khuyến cáo cách ly cây bệnh khỏi các cây khỏe khác',
+            },
+            urgencyLevel: {
+              type: Type.STRING,
+              description: 'Mức độ khẩn cấp: "urgent", "monitor", hoặc "safe"',
+            },
             symptoms: {
               type: Type.ARRAY,
               items: { type: Type.STRING },
-              description: '2-4 triệu chứng lâm sàng nhìn thấy trên ảnh',
+              description: '2-5 triệu chứng lâm sàng nhìn thấy trực tiếp trên ảnh',
             },
-            causes: { type: Type.STRING, description: 'Nguyên nhân chính gây bệnh hoặc sâu hại' },
+            causes: { type: Type.STRING, description: 'Nguyên nhân chính gây bệnh hoặc điều kiện phát sinh dịch hại' },
+            differentialDiagnoses: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  name: { type: Type.STRING },
+                  pathogenType: { type: Type.STRING },
+                  likelihood: { type: Type.STRING },
+                  distinguishingSign: { type: Type.STRING },
+                },
+                required: ['name', 'pathogenType', 'likelihood', 'distinguishingSign'],
+              },
+              description: '1-2 bệnh hoặc rối loạn tương tự cần phân biệt nếu có',
+            },
             treatmentSteps: {
               type: Type.ARRAY,
               items: {
@@ -272,22 +545,28 @@ ${notes ? `Ghi chú triệu chứng của người trồng: "${String(notes).sli
             chemicalTreatment: {
               type: Type.ARRAY,
               items: { type: Type.STRING },
-              description: 'Hoạt chất BVTV an toàn chỉ dùng khi bệnh nặng kèm thời gian cách ly',
+              description: 'Hoạt chất BVTV an toàn chỉ dùng khi bệnh nặng kèm lưu ý thời gian cách ly',
             },
             prevention: {
               type: Type.ARRAY,
               items: { type: Type.STRING },
-              description: 'Các biện pháp phòng ngừa tái nhiễm lâu dài',
+              description: '3-5 biện pháp phòng ngừa tái nhiễm lâu dài',
             },
             followUpDays: { type: Type.INTEGER, description: 'Số ngày cần kiểm tra lại cây sau khi xử lý' },
           },
           required: [
+            'isPlantDetected',
             'plantName',
             'diseaseName',
             'pathogenType',
             'severity',
             'confidence',
             'isHealthy',
+            'affectedAreaPercent',
+            'impactAssessment',
+            'spreadRisk',
+            'quarantineRecommended',
+            'urgencyLevel',
             'symptoms',
             'causes',
             'treatmentSteps',
@@ -300,14 +579,40 @@ ${notes ? `Ghi chú triệu chứng của người trồng: "${String(notes).sli
       },
     });
 
-    const raw = (response.text || '{}').trim();
-    const parsed = JSON.parse(raw);
-    return res.json({ result: parsed });
+    const rawParsed = parseGeminiJsonResponse<any>(response.text);
+    const isHealthy = Boolean(rawParsed.isHealthy);
+    const normalizedResult = {
+      ...rawParsed,
+      isPlantDetected: rawParsed.isPlantDetected !== false,
+      severity: normalizeDiagnosisSeverity(rawParsed.severity, isHealthy),
+      confidence: Math.max(0, Math.min(99, Math.round(Number(rawParsed.confidence) || 85))),
+      affectedAreaPercent: isHealthy
+        ? 0
+        : Math.max(0, Math.min(100, Math.round(Number(rawParsed.affectedAreaPercent) || 20))),
+      spreadRisk:
+        rawParsed.spreadRisk === 'high' || rawParsed.spreadRisk === 'low' ? rawParsed.spreadRisk : 'medium',
+      urgencyLevel:
+        rawParsed.urgencyLevel === 'urgent' || rawParsed.urgencyLevel === 'safe'
+          ? rawParsed.urgencyLevel
+          : isHealthy
+          ? 'safe'
+          : 'monitor',
+      quarantineRecommended: Boolean(rawParsed.quarantineRecommended) && !isHealthy,
+      differentialDiagnoses: Array.isArray(rawParsed.differentialDiagnoses)
+        ? rawParsed.differentialDiagnoses.slice(0, 3)
+        : [],
+    };
+
+    return res.json({ result: normalizedResult });
   } catch (error: any) {
     console.error('Error in /api/gemini/diagnose:', error);
-    const statusCode = typeof error?.status === 'number' ? error.status : 500;
-    return res.status(statusCode >= 400 && statusCode < 600 ? statusCode : 500).json({
-      error: 'Không thể phân tích ảnh bệnh cây lúc này. Vui lòng thử lại hoặc kiểm tra kết nối.',
+    const statusCode = extractGeminiErrorStatus(error);
+    const errorMessage =
+      statusCode === 503 || statusCode === 429
+        ? 'Máy chủ AI chẩn đoán bệnh đang quá tải tạm thời. Vui lòng thử lại sau vài giây.'
+        : 'Không thể phân tích ảnh bệnh cây lúc này. Vui lòng thử lại hoặc kiểm tra kết nối.';
+    return res.status(statusCode).json({
+      error: errorMessage,
       details: error?.message,
     });
   }
@@ -333,20 +638,19 @@ Trả về JSON:
   ]
 }`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+    const response = await generateContentWithRetry({
       contents: prompt,
       config: {
         responseMimeType: 'application/json',
       },
     });
 
-    const raw = response.text || '{}';
-    const parsed = JSON.parse(raw);
+    const parsed = parseGeminiJsonResponse(response.text);
     return res.json({ result: parsed });
   } catch (error: any) {
     console.error('Error in /api/gemini/weather-crop-advice:', error);
-    return res.status(500).json({
+    const statusCode = extractGeminiErrorStatus(error);
+    return res.status(statusCode).json({
       error: 'Không thể lấy tư vấn thời tiết.',
       details: error?.message,
     });
@@ -1323,6 +1627,129 @@ CÂU HỎI CỦA NGƯỜI TRỒNG: "${userMessage}"`;
     });
   }
 });
+
+// 10. Workbox Service Worker Web Push (VAPID) Endpoints
+app.get('/api/push/vapid-public-key', (_req, res) => {
+  return res.json({ publicKey: vapidKeys.publicKey });
+});
+
+app.get('/api/push/status', (_req, res) => {
+  return res.json({
+    vapidReady: Boolean(vapidKeys.publicKey),
+    activeSubscriptions: pushSubscriptions.size,
+  });
+});
+
+app.post('/api/push/subscribe', (req, res) => {
+  const { subscription, weatherConfig, wateringSchedule } = req.body || {};
+  if (!subscription?.endpoint || !subscription?.keys?.p256dh || !subscription?.keys?.auth) {
+    return res.status(400).json({ error: 'Invalid PushSubscription payload.' });
+  }
+  const existing = pushSubscriptions.get(subscription.endpoint);
+  pushSubscriptions.set(subscription.endpoint, {
+    subscription,
+    weatherConfig: weatherConfig || existing?.weatherConfig,
+    wateringSchedule: wateringSchedule || existing?.wateringSchedule,
+    updatedAt: new Date().toISOString(),
+  });
+  return res.json({ success: true, total: pushSubscriptions.size });
+});
+
+app.post('/api/push/sync-schedules', (req, res) => {
+  const { endpoint, weatherConfig, wateringSchedule } = req.body || {};
+  if (!endpoint || typeof endpoint !== 'string') {
+    return res.status(400).json({ error: 'Missing subscription endpoint.' });
+  }
+  const existing = pushSubscriptions.get(endpoint);
+  if (!existing) {
+    return res.status(404).json({ error: 'Subscription not registered.' });
+  }
+  pushSubscriptions.set(endpoint, {
+    ...existing,
+    ...(weatherConfig ? { weatherConfig } : {}),
+    ...(wateringSchedule ? { wateringSchedule } : {}),
+    updatedAt: new Date().toISOString(),
+  });
+  return res.json({ success: true });
+});
+
+app.post('/api/push/send', async (req, res) => {
+  const { endpoint, payload } = req.body || {};
+  if (!payload || !payload.title) {
+    return res.status(400).json({ error: 'Missing push notification payload.' });
+  }
+
+  const targets: StoredPushRecord[] = endpoint
+    ? ([pushSubscriptions.get(endpoint)].filter(Boolean) as StoredPushRecord[])
+    : Array.from(pushSubscriptions.values());
+
+  if (targets.length === 0) {
+    return res.json({ delivered: 0, message: 'No active Web Push subscriptions registered.' });
+  }
+
+  let delivered = 0;
+  const serializedPayload = JSON.stringify(payload);
+
+  await Promise.all(
+    targets.map(async record => {
+      try {
+        await webpush.sendNotification(record.subscription, serializedPayload);
+        delivered += 1;
+      } catch (err: any) {
+        if (err?.statusCode === 404 || err?.statusCode === 410) {
+          pushSubscriptions.delete(record.subscription.endpoint);
+        }
+      }
+    })
+  );
+
+  return res.json({ delivered });
+});
+
+// Background server ticker for scheduled watering Web Push delivery (every 60s)
+setInterval(async () => {
+  if (pushSubscriptions.size === 0) return;
+  const now = new Date();
+  const todayStr = now.toISOString().split('T')[0];
+  const currentHHMM = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
+  for (const [endpoint, record] of pushSubscriptions.entries()) {
+    const ws = record.wateringSchedule;
+    if (!ws || !ws.enabled || ws.lastTriggeredDate === todayStr) continue;
+    if (currentHHMM < (ws.time || '07:00')) continue;
+    const dueCount = (ws.duePlants?.length || 0) + (ws.pendingTasks?.length || 0);
+    if (dueCount === 0) continue;
+
+    const previewNames = [
+      ...(ws.duePlants || []).map(p => p.name),
+      ...(ws.pendingTasks || []).map(t => t.plantName || t.title),
+    ]
+      .filter(Boolean)
+      .slice(0, 3)
+      .join(', ');
+
+    try {
+      await webpush.sendNotification(
+        record.subscription,
+        JSON.stringify({
+          category: 'watering',
+          title: `💧 [LỊCH TƯỚI HÀNG NGÀY] ${dueCount} công việc đến hạn`,
+          body: `Cần tưới: ${previewNames}. Nhấn để mở lịch chăm sóc hoặc đánh dấu đã tưới.`,
+          tag: `server-watering-${todayStr}`,
+          targetTab: 'care-planner',
+          url: '/?tab=care-planner',
+          level: 'info',
+          plantIds: (ws.duePlants || []).map(p => p.id),
+        })
+      );
+      ws.lastTriggeredDate = todayStr;
+    } catch (err: any) {
+      if (err?.statusCode === 404 || err?.statusCode === 410) {
+        pushSubscriptions.delete(endpoint);
+      }
+    }
+  }
+}, 60 * 1000);
 
 // Start Express + Vite middleware in Dev / Static in Prod
 async function startServer() {

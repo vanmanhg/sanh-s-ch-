@@ -17,7 +17,11 @@ import {
   Camera,
   TrendingUp,
   ChevronDown,
-  LayoutGrid
+  LayoutGrid,
+  BookOpenText,
+  HardDrive,
+  Mail,
+  FileText
 } from 'lucide-react';
 
 interface NavigationProps {
@@ -45,6 +49,11 @@ export const Navigation: React.FC<NavigationProps> = ({ activeTab, setActiveTab 
       badge: plantsNeedingWater.length > 0 ? `${plantsNeedingWater.length}` : null
     },
     {
+      id: 'journal',
+      label: t('navGrowthJournal'),
+      icon: BookOpenText
+    },
+    {
       id: 'care-planner',
       label: t('navCarePlanner'),
       icon: CalendarClock
@@ -68,6 +77,21 @@ export const Navigation: React.FC<NavigationProps> = ({ activeTab, setActiveTab 
       id: 'market-prices',
       label: t('navMarketPrices'),
       icon: TrendingUp
+    },
+    {
+      id: 'drive',
+      label: t('navDrive'),
+      icon: HardDrive
+    },
+    {
+      id: 'gmail',
+      label: t('navGmail'),
+      icon: Mail
+    },
+    {
+      id: 'docs',
+      label: t('navDocs'),
+      icon: FileText
     }
   ];
 

@@ -19,6 +19,11 @@ import { LibraryGuidesView } from './components/LibraryGuidesView';
 import { ServicesView } from './components/ServicesView';
 import { AutoCarePlannerView } from './components/AutoCarePlannerView';
 import { ARGardenOverlayView } from './components/ARGardenOverlayView';
+import { GrowthJournalView } from './components/GrowthJournalView';
+import { GoogleDriveView } from './components/GoogleDriveView';
+import { GmailView } from './components/GmailView';
+import { GoogleDocsView } from './components/GoogleDocsView';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { SmartIrrigationAlertBanner } from './components/SmartIrrigationAlertBanner';
 import { WeatherPestEarlyWarningBanner } from './components/WeatherPestEarlyWarningBanner';
 import { AdverseWeatherAlertBanner } from './components/AdverseWeatherAlertBanner';
@@ -32,18 +37,46 @@ import {
 } from 'lucide-react';
 
 const MainApp: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<string>('garden');
+  const [activeTab, setActiveTab] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      const tabParam = new URLSearchParams(window.location.search).get('tab');
+      if (tabParam) return tabParam;
+    }
+    return 'garden';
+  });
   const [chatInitialPrompt, setChatInitialPrompt] = useState<string | undefined>(undefined);
   const [arInitialPlantName, setArInitialPlantName] = useState<string | undefined>(undefined);
   const [expertInitialTab, setExpertInitialTab] = useState<'dm' | 'qa' | 'experts' | 'booking'>('dm');
   const [expertPreselectedPlant, setExpertPreselectedPlant] = useState<Plant | null>(null);
+  const [journalInitialPlantId, setJournalInitialPlantId] = useState<string | null>(() => {
+    if (typeof window !== 'undefined') {
+      return new URLSearchParams(window.location.search).get('plantId');
+    }
+    return null;
+  });
+  const [journalScanNonce, setJournalScanNonce] = useState<number>(() => {
+    if (typeof window !== 'undefined') {
+      return new URLSearchParams(window.location.search).get('plantId') ? 1 : 0;
+    }
+    return 0;
+  });
   const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState<boolean>(false);
   const { isOffline, t } = useApp();
 
   React.useEffect(() => {
     const handleQuota = () => setGmpQuotaExceeded(true);
+    const handleSwNavigate = (event: Event) => {
+      const detail = (event as CustomEvent<{ tab?: string }>).detail;
+      if (detail?.tab) {
+        setActiveTab(detail.tab);
+      }
+    };
     window.addEventListener('gmp-quota-exceeded', handleQuota);
-    return () => window.removeEventListener('gmp-quota-exceeded', handleQuota);
+    window.addEventListener('nongtro-navigate-tab', handleSwNavigate);
+    return () => {
+      window.removeEventListener('gmp-quota-exceeded', handleQuota);
+      window.removeEventListener('nongtro-navigate-tab', handleSwNavigate);
+    };
   }, []);
 
   const handleAskChatbotAboutDisease = (prompt?: string) => {
@@ -60,6 +93,14 @@ const MainApp: React.FC = () => {
     setExpertPreselectedPlant(plant);
     setExpertInitialTab('dm');
     setActiveTab('services');
+  };
+
+  const handleOpenGrowthJournal = (plantId?: string, fromQr?: boolean) => {
+    setJournalInitialPlantId(plantId || null);
+    if (fromQr && plantId) {
+      setJournalScanNonce(prev => prev + 1);
+    }
+    setActiveTab('journal');
   };
 
   return (
@@ -116,6 +157,14 @@ const MainApp: React.FC = () => {
             onNavigateToCommunity={() => setActiveTab('community')}
             onLaunchAR={handleLaunchAR}
             onAskExpert={handleAskExpertForPlant}
+            onOpenJournal={handleOpenGrowthJournal}
+          />
+        )}
+        {activeTab === 'journal' && (
+          <GrowthJournalView
+            initialPlantId={journalInitialPlantId}
+            scanNonce={journalScanNonce}
+            onClearInitialPlantId={() => setJournalInitialPlantId(null)}
           />
         )}
         {activeTab === 'ar' && (
@@ -170,6 +219,9 @@ const MainApp: React.FC = () => {
             onClearPreselectedPlant={() => setExpertPreselectedPlant(null)}
           />
         )}
+        {activeTab === 'drive' && <GoogleDriveView />}
+        {activeTab === 'gmail' && <GmailView />}
+        {activeTab === 'docs' && <GoogleDocsView />}
       </main>
 
       {/* Mobile Bottom Quick Navigation Bar */}
@@ -230,10 +282,12 @@ const MainApp: React.FC = () => {
 
 export default function App() {
   return (
-    <FirebaseAuthProvider>
-      <AppProvider>
-        <MainApp />
-      </AppProvider>
-    </FirebaseAuthProvider>
+    <ErrorBoundary>
+      <FirebaseAuthProvider>
+        <AppProvider>
+          <MainApp />
+        </AppProvider>
+      </FirebaseAuthProvider>
+    </ErrorBoundary>
   );
 }

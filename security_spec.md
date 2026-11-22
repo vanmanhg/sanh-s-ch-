@@ -20,6 +20,10 @@
 7. **Weather Alert Preferences Isolation (`/weatherPreferences/{userId}`)**:
    - Strictly keyed by `userId == request.auth.uid`, with `list` and `delete` disabled.
    - Numeric bounds enforced on all thresholds (`heatThresholdC` 30..45, `rainThresholdMm` 5..200, `windThresholdKmH` 15..120, `coldThresholdC` 0..20) and coordinates (`lat` -90..90, `lng` -180..180).
+8. **Growth Journal Ownership & Payload Integrity (`/growthJournals/{entryId}`)**:
+   - Every journal document MUST have `ownerId == request.auth.uid`, valid `plantId` (`^[a-zA-Z0-9_\-]+$`), valid `entryDate` (`YYYY-MM-DD`), and parent `/users/{ownerId}` existence verified on `create`.
+   - `get`, `list`, `update`, and `delete` are strictly restricted to `resource.data.ownerId == request.auth.uid`.
+   - `ownerId`, `plantId`, and `createdAt` are immutable; `updatedAt` MUST equal `request.time`; `photoDataUrl` is bounded to `<= 220000` bytes; `tags` is bounded to `<= 6` entries.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads (Must Return PERMISSION_DENIED)
 1. **Identity Spoofing (Create User)**: Authenticated as `uidA`, create `/users/uidB` with `uid: "uidB"`.

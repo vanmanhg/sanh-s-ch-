@@ -37,6 +37,15 @@ import {
   sendBatchExtremeWeatherNotification,
   sendDailyWateringReminderNotification
 } from '../utils/pushNotificationService';
+import {
+  initWorkboxServiceWorker,
+  ensureWebPushSubscription,
+  syncWeatherConfigToWorkboxSW,
+  syncWateringScheduleToWorkboxSW,
+  triggerWorkboxScheduleCheck,
+  getWorkboxServiceWorkerStatus,
+  subscribeWorkboxSWMessages
+} from '../utils/workboxPushManager';
 import { useFirebaseAuth } from './FirebaseAuthContext';
 import {
   DEFAULT_WEATHER_THRESHOLDS,
@@ -198,6 +207,15 @@ interface AppContextType {
     body: string;
   } | null;
   dismissToast: () => void;
+
+  // Workbox Service Worker Push Status & Background Sync
+  workboxSwStatus: {
+    supported: boolean;
+    active: boolean;
+    pushSubscribed: boolean;
+    permission: NotificationPermission;
+  };
+  triggerWorkboxBackgroundCheck: (force?: boolean) => Promise<{ weatherSent: boolean; wateringSent: boolean }>;
 
   // Farm Location
   farmLocation: { name: string; address: string; lat: number; lng: number };
@@ -1388,6 +1406,151 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [weather.city, weather.temp, weather.rainfallMm, weather.windSpeedKmH, weatherPushEnabledState, weatherAlerts, activeWeatherPreset]);
 
+  // Workbox Service Worker Initialization, Schedule Syncing & Notification Action Handling
+  const [workboxSwStatus, setWorkboxSwStatus] = useState<{
+    supported: boolean;
+    active: boolean;
+    pushSubscribed: boolean;
+    permission: NotificationPermission;
+  }>({
+    supported: typeof window !== 'undefined' && 'serviceWorker' in navigator && 'Notification' in window,
+    active: false,
+    pushSubscribed: false,
+    permission: getPushNotificationPermission(),
+  });
+
+  const refreshWorkboxSwStatus = async () => {
+    const status = await getWorkboxServiceWorkerStatus();
+    setWorkboxSwStatus(status);
+  };
+
+  const plantsDueRef = React.useRef(plantsDueForWatering);
+  plantsDueRef.current = plantsDueForWatering;
+
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      await initWorkboxServiceWorker();
+      if (getPushNotificationPermission() === 'granted') {
+        await ensureWebPushSubscription();
+      }
+      if (mounted) {
+        await refreshWorkboxSwStatus();
+      }
+    })();
+
+    const unsubSwMessages = subscribeWorkboxSWMessages({
+      onNavigateTab: (tab) => {
+        window.dispatchEvent(new CustomEvent('nongtro-navigate-tab', { detail: { tab } }));
+      },
+      onWaterAllAction: () => {
+        plantsDueRef.current.forEach(p => {
+          waterPlant(p.id, 'Đánh dấu đã tưới từ thông báo Workbox Service Worker');
+        });
+        const todayStr = new Date().toISOString().split('T')[0];
+        setDailyWateringReminder(prev => ({ ...prev, lastTriggeredDate: todayStr }));
+        pushInAppToast({
+          level: 'success',
+          title: 'Đã hoàn tất lịch tưới hôm nay',
+          body: 'Các cây đến hạn tưới đã được cập nhật trạng thái đủ ẩm.',
+        });
+      },
+      onWeatherAckAction: () => {
+        pushInAppToast({
+          level: 'success',
+          title: 'Đã ghi nhận bảo vệ vườn cây',
+          body: 'Tiếp tục theo dõi trạm thời tiết để phòng tránh thời tiết cực đoan.',
+        });
+      },
+      onWateringSnoozed: () => {
+        pushInAppToast({
+          level: 'info',
+          title: 'Đã hoãn nhắc tưới nước 1 giờ',
+          body: 'Workbox Service Worker sẽ nhắc lại bạn sau 60 phút.',
+        });
+      },
+    });
+
+    return () => {
+      mounted = false;
+      unsubSwMessages();
+    };
+  }, []);
+
+  // Sync Weather Alert Config into Workbox Service Worker IndexedDB & Push Server
+  useEffect(() => {
+    const mappedCoords = CITY_COORDS_MAP[weather.city];
+    syncWeatherConfigToWorkboxSW({
+      enabled: weatherPushEnabledState,
+      city: weather.city,
+      lat: weather.lat ?? mappedCoords?.lat ?? farmLocation.lat ?? 10.8872,
+      lng: weather.lng ?? mappedCoords?.lng ?? farmLocation.lng ?? 106.5921,
+      thresholds: weatherAlertThresholds,
+      plants: plants.map(p => ({ id: p.id, name: p.name, category: p.category })),
+    }).catch(() => {});
+  }, [
+    weatherPushEnabledState,
+    weather.city,
+    weather.lat,
+    weather.lng,
+    farmLocation.lat,
+    farmLocation.lng,
+    weatherAlertThresholds,
+    plants,
+  ]);
+
+  // Sync Scheduled Watering & Care Tasks into Workbox Service Worker IndexedDB & Push Server
+  useEffect(() => {
+    let pendingTasks: Array<{
+      id: number;
+      title: string;
+      plantName?: string;
+      scheduledDate: string;
+      taskType: string;
+    }> = [];
+    try {
+      const savedTasks = localStorage.getItem('nongtro_care_tasks');
+      if (savedTasks) {
+        const parsed = JSON.parse(savedTasks);
+        if (Array.isArray(parsed)) {
+          pendingTasks = parsed
+            .filter((t: any) => t.status === 'pending')
+            .map((t: any) => ({
+              id: Number(t.id),
+              title: String(t.title || ''),
+              plantName: t.plantName ? String(t.plantName) : undefined,
+              scheduledDate: String(t.scheduledDate || ''),
+              taskType: String(t.taskType || 'water'),
+            }));
+        }
+      }
+    } catch {}
+
+    syncWateringScheduleToWorkboxSW({
+      enabled: dailyWateringReminder.enabled,
+      time: dailyWateringReminder.time,
+      lastTriggeredDate: dailyWateringReminder.lastTriggeredDate,
+      duePlants: plantsDueForWatering.map(p => ({
+        id: p.id,
+        name: p.name,
+        soilMoisturePercent: p.soilMoisturePercent,
+        recommendedWaterAmount: p.recommendedWaterAmount,
+      })),
+      pendingTasks,
+    }).catch(() => {});
+  }, [
+    dailyWateringReminder.enabled,
+    dailyWateringReminder.time,
+    dailyWateringReminder.lastTriggeredDate,
+    plantsDueForWatering,
+  ]);
+
+  const triggerWorkboxBackgroundCheck = async (force: boolean = false) => {
+    const res = await triggerWorkboxScheduleCheck(force);
+    await refreshWorkboxSwStatus();
+    return res;
+  };
+
   const dismissAlert = (id: string) => {
     setWeatherAlerts(prev => prev.filter(a => a.id !== id));
   };
@@ -1484,6 +1647,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const requestPushPermission = async (): Promise<boolean> => {
     const granted = await requestPushNotificationPermission();
     setPushNotificationPermission(getPushNotificationPermission());
+    if (granted) {
+      await ensureWebPushSubscription();
+    }
+    await refreshWorkboxSwStatus();
     return granted;
   };
 
@@ -1996,6 +2163,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         triggerDailyWateringNotification,
         inAppToast,
         dismissToast,
+        workboxSwStatus,
+        triggerWorkboxBackgroundCheck,
 
         weatherPestAlerts,
         isPestPushEnabled: isPestPushEnabledState,

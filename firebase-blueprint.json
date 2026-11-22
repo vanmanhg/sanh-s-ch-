@@ -241,6 +241,103 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "GrowthJournalEntry": {
+      "title": "GrowthJournalEntry",
+      "description": "Daily plant growth journal entry containing notes, observations, optional measurements, and compressed photo owned by an authenticated gardener.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the gardener who owns this journal entry.",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "plantId": {
+          "type": "string",
+          "description": "Garden plant identifier linked to this entry.",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "plantName": {
+          "type": "string",
+          "description": "Snapshot display name of the plant.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "entryDate": {
+          "type": "string",
+          "description": "Journal observation date in YYYY-MM-DD format.",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "notes": {
+          "type": "string",
+          "description": "Daily gardener notes for the plant.",
+          "minLength": 1,
+          "maxLength": 1500
+        },
+        "observations": {
+          "type": "string",
+          "description": "Structured botanical and care observations (leaves, shoots, soil, pests).",
+          "maxLength": 1000
+        },
+        "vitalityStatus": {
+          "type": "string",
+          "description": "Overall daily vitality status of the plant.",
+          "enum": ["thriving", "steady", "needs_care", "flowering"],
+          "maxLength": 20
+        },
+        "weatherSnapshot": {
+          "type": "string",
+          "description": "Compact snapshot of garden weather conditions at observation time.",
+          "maxLength": 120
+        },
+        "heightCm": {
+          "type": "number",
+          "description": "Optional measured plant height in centimeters (0..5000)."
+        },
+        "leafCount": {
+          "type": "integer",
+          "description": "Optional counted leaf total (0..10000)."
+        },
+        "soilMoisturePercent": {
+          "type": "integer",
+          "description": "Optional observed soil moisture percentage (0..100)."
+        },
+        "photoDataUrl": {
+          "type": "string",
+          "description": "Compact compressed JPEG photo data URL for the daily observation.",
+          "maxLength": 220000
+        },
+        "tags": {
+          "type": "array",
+          "description": "Bounded list of observation tags (max 6 items, max 40 chars each)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when journal entry was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when journal entry was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "plantId",
+        "plantName",
+        "entryDate",
+        "notes",
+        "vitalityStatus",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -255,6 +352,10 @@
     "/weatherPreferences/{userId}": {
       "schema": { "$ref": "#/entities/WeatherPreference" },
       "description": "Extreme weather threshold and push alert settings owned by authenticated users."
+    },
+    "/growthJournals/{entryId}": {
+      "schema": { "$ref": "#/entities/GrowthJournalEntry" },
+      "description": "Daily plant growth journal entries (notes, observations, and photos) owned by authenticated gardeners."
     }
   }
 }

@@ -22,23 +22,29 @@ import {
   Share2,
   Camera,
   Image as ImageIcon,
-  Stethoscope
+  Stethoscope,
+  BookOpenText,
+  QrCode
 } from 'lucide-react';
 import { PlantReportPdfModal } from './PlantReportPdfModal';
 import { ShareJournalModal } from './ShareJournalModal';
+import { PlantQrLabelModal } from './PlantQrLabelModal';
+import { QrPlantScannerModal } from './QrPlantScannerModal';
 
 interface MyGardenViewProps {
   onGoToIdentify: () => void;
   onNavigateToCommunity?: () => void;
   onLaunchAR?: (plantName?: string) => void;
   onAskExpert?: (plant: Plant) => void;
+  onOpenJournal?: (plantId?: string, fromQr?: boolean) => void;
 }
 
 export const MyGardenView: React.FC<MyGardenViewProps> = ({
   onGoToIdentify,
   onNavigateToCommunity,
   onLaunchAR,
-  onAskExpert
+  onAskExpert,
+  onOpenJournal
 }) => {
   const { plants, waterPlant, fertilizePlant, deletePlant, addGrowthEntry, updateSoilMoisture, t } = useApp();
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -47,6 +53,8 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
   const setSelectedPlant = (p: Plant | null) => setSelectedPlantId(p ? p.id : null);
   const [selectedPlantForReport, setSelectedPlantForReport] = useState<Plant | null>(null);
   const [selectedPlantForShare, setSelectedPlantForShare] = useState<Plant | null>(null);
+  const [qrLabelInitialPlantId, setQrLabelInitialPlantId] = useState<string | null | undefined>(undefined);
+  const [showQrScanner, setShowQrScanner] = useState<boolean>(false);
   const [showAddLogModal, setShowAddLogModal] = useState<boolean>(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
@@ -197,13 +205,33 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
           )}
 
           {plants.length > 0 && (
-            <button
-              onClick={() => setSelectedPlantForReport(plants[0])}
-              className="flex items-center gap-1.5 px-3 py-2 border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 text-xs font-semibold rounded-xl hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
-            >
-              <FileText className="w-3.5 h-3.5 text-emerald-600" />
-              <span className="hidden md:inline">{t('gardenExportPdf')}</span>
-            </button>
+            <>
+              <button
+                onClick={() => setShowQrScanner(true)}
+                className="flex items-center gap-1.5 px-3 py-2 border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 text-xs font-semibold rounded-xl hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                title={t('qrScanBtn')}
+              >
+                <ScanLine className="w-3.5 h-3.5 text-emerald-600" />
+                <span className="hidden sm:inline">{t('qrScanBtn')}</span>
+              </button>
+
+              <button
+                onClick={() => setQrLabelInitialPlantId(null)}
+                className="flex items-center gap-1.5 px-3 py-2 border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 text-xs font-semibold rounded-xl hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                title={t('qrLabelsBtn')}
+              >
+                <QrCode className="w-3.5 h-3.5 text-emerald-600" />
+                <span className="hidden md:inline">{t('qrLabelsBtn')}</span>
+              </button>
+
+              <button
+                onClick={() => setSelectedPlantForReport(plants[0])}
+                className="flex items-center gap-1.5 px-3 py-2 border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 text-xs font-semibold rounded-xl hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5 text-emerald-600" />
+                <span className="hidden md:inline">{t('gardenExportPdf')}</span>
+              </button>
+            </>
           )}
 
           {onLaunchAR && (
@@ -412,6 +440,17 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
+                      setQrLabelInitialPlantId(plant.id);
+                    }}
+                    className="p-1.5 rounded-lg text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                    title={t('qrLabelsBtn')}
+                  >
+                    <QrCode className="w-4 h-4" />
+                  </button>
+
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
                       setSelectedPlantForShare(plant);
                     }}
                     className="p-1.5 rounded-lg text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 cursor-pointer"
@@ -473,6 +512,14 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
                       <span>Ướm Thử AR</span>
                     </button>
                   )}
+                  <button
+                    onClick={() => setQrLabelInitialPlantId(selectedPlant.id)}
+                    className="px-3 py-2 bg-white text-zinc-900 rounded-xl text-xs font-bold flex items-center gap-1 shadow-md hover:bg-zinc-100 cursor-pointer"
+                    title={t('qrModalTitle')}
+                  >
+                    <QrCode className="w-4 h-4 text-emerald-600" />
+                    <span>{t('qrLabelsBtn')}</span>
+                  </button>
                   <button
                     onClick={() => setSelectedPlantForReport(selectedPlant)}
                     className="px-3 py-2 bg-white text-emerald-900 rounded-xl text-xs font-bold flex items-center gap-1 shadow-md hover:bg-emerald-50 cursor-pointer"
@@ -586,7 +633,20 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
                       Trình Phân Tích & Nhật Ký Tăng Trưởng
                     </h4>
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {onOpenJournal && (
+                      <button
+                        onClick={() => {
+                          const targetId = selectedPlant.id;
+                          setSelectedPlant(null);
+                          onOpenJournal(targetId);
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-bold hover:opacity-90 flex items-center gap-1 cursor-pointer"
+                      >
+                        <BookOpenText className="w-3.5 h-3.5" />
+                        <span>{t('navGrowthJournal')}</span>
+                      </button>
+                    )}
                     <button
                       onClick={() => setSelectedPlantForShare(selectedPlant)}
                       className="px-2.5 py-1.5 rounded-lg border border-emerald-600 text-emerald-700 dark:text-emerald-300 dark:border-emerald-700 text-xs font-bold hover:bg-emerald-50 dark:hover:bg-emerald-950/40 flex items-center gap-1 cursor-pointer"
@@ -901,6 +961,25 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
           plant={selectedPlantForShare}
           onClose={() => setSelectedPlantForShare(null)}
           onNavigateToCommunity={onNavigateToCommunity}
+        />
+      )}
+
+      {/* QR LABEL GENERATOR & PRINT MODAL */}
+      {qrLabelInitialPlantId !== undefined && (
+        <PlantQrLabelModal
+          initialPlantId={qrLabelInitialPlantId || undefined}
+          onClose={() => setQrLabelInitialPlantId(undefined)}
+        />
+      )}
+
+      {/* QR CODE SCANNER MODAL */}
+      {showQrScanner && (
+        <QrPlantScannerModal
+          onClose={() => setShowQrScanner(false)}
+          onScanSuccess={(plantId) => {
+            setShowQrScanner(false);
+            onOpenJournal?.(plantId, true);
+          }}
         />
       )}
     </div>

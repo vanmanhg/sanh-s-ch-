@@ -1,4 +1,9 @@
 import { WeatherAlert, WeatherCondition, WeatherPestRiskAlert } from '../types';
+import {
+  dispatchWorkboxPushNotification,
+  ensureWebPushSubscription,
+  WorkboxPushPayload,
+} from './workboxPushManager';
 
 const STORAGE_KEY_ENABLED = 'nongtro_pest_push_enabled';
 const STORAGE_KEY_WEATHER_ENABLED = 'nongtro_weather_push_enabled';
@@ -27,7 +32,11 @@ export async function requestPushNotificationPermission(): Promise<boolean> {
   if (!isPushNotificationSupported()) return false;
   try {
     const permission = await Notification.requestPermission();
-    return permission === 'granted';
+    if (permission === 'granted') {
+      ensureWebPushSubscription().catch(() => {});
+      return true;
+    }
+    return false;
   } catch (error) {
     console.error('Error requesting notification permission:', error);
     return false;
@@ -101,25 +110,53 @@ async function dispatchBrowserPush(
   body: string,
   tag: string,
   icon: string = '/pwa-192x192.png',
-  data: Record<string, unknown> = {}
+  data: Record<string, unknown> = {},
+  options: {
+    category?: WorkboxPushPayload['category'];
+    targetTab?: string;
+    level?: WorkboxPushPayload['level'];
+    preferServerWebPush?: boolean;
+  } = {}
 ): Promise<boolean> {
-  if ('serviceWorker' in navigator) {
-    try {
-      const reg = await navigator.serviceWorker.ready;
-      if (reg && reg.showNotification) {
-        await reg.showNotification(title, {
-          body,
-          icon,
-          badge: '/favicon.ico',
-          tag,
-          vibrate: [220, 100, 220],
-          data,
-        } as any);
-        return true;
-      }
-    } catch (err) {
-      console.warn('Service worker showNotification fallback to window.Notification:', err);
-    }
+  const category =
+    options.category ||
+    (data.type === 'daily-watering'
+      ? 'watering'
+      : data.weatherAlertId
+      ? 'weather'
+      : data.pestAlertId
+      ? 'pest'
+      : 'general');
+
+  const swSent = await dispatchWorkboxPushNotification(
+    {
+      category,
+      title,
+      body,
+      tag,
+      icon,
+      url: typeof data.url === 'string' ? data.url : '/',
+      targetTab:
+        options.targetTab ||
+        (category === 'weather'
+          ? 'weather'
+          : category === 'watering'
+          ? 'care-planner'
+          : category === 'pest'
+          ? 'diagnosis'
+          : 'garden'),
+      level: options.level,
+      plantIds: Array.isArray(data.plantIds) ? (data.plantIds as string[]) : undefined,
+      taskId: typeof data.taskId === 'number' ? data.taskId : undefined,
+      weatherAlertId:
+        typeof data.weatherAlertId === 'string' ? data.weatherAlertId : undefined,
+      hazardType: typeof data.hazardType === 'string' ? data.hazardType : undefined,
+      requireInteraction: options.level === 'danger',
+    },
+    { preferServerWebPush: options.preferServerWebPush }
+  );
+  if (swSent) {
+    return true;
   }
 
   try {
@@ -261,11 +298,23 @@ export async function sendExtremeWeatherNotification(
 
   playNotificationChime(alert.level === 'danger');
 
-  const sent = await dispatchBrowserPush(title, body, `weather-${alert.id}`, '/pwa-192x192.png', {
-    url: '/',
-    weatherAlertId: alert.id,
-    hazardType: alert.hazardType,
-  });
+  const sent = await dispatchBrowserPush(
+    title,
+    body,
+    `weather-${alert.id}`,
+    '/pwa-192x192.png',
+    {
+      url: '/?tab=weather',
+      weatherAlertId: alert.id,
+      hazardType: alert.hazardType,
+    },
+    {
+      category: 'weather',
+      targetTab: 'weather',
+      level: alert.level,
+      preferServerWebPush: options.force,
+    }
+  );
 
   if (sent) {
     localStorage.setItem(historyKey, String(now));
@@ -307,7 +356,23 @@ export async function sendBatchExtremeWeatherNotification(
   const body = `${dangerCount > 0 ? `${dangerCount} nguy cơ khẩn cấp` : `${targetList.length} cảnh báo`} tại ${weather.city.split('/')[0].trim()} (${weather.temp}°C). Ưu tiên: ${top.title} — ${top.recommendedAction}`;
 
   playNotificationChime(dangerCount > 0);
-  return dispatchBrowserPush(title, body, 'batch-weather-extreme-summary');
+  return dispatchBrowserPush(
+    title,
+    body,
+    'batch-weather-extreme-summary',
+    '/pwa-192x192.png',
+    {
+      url: '/?tab=weather',
+      weatherAlertId: top.id,
+      hazardType: top.hazardType,
+    },
+    {
+      category: 'weather',
+      targetTab: 'weather',
+      level: dangerCount > 0 ? 'danger' : 'warning',
+      preferServerWebPush: options.force,
+    }
+  );
 }
 
 const STORAGE_KEY_DAILY_WATER_DATE = 'nongtro_daily_water_last_date';
@@ -356,10 +421,23 @@ export async function sendDailyWateringReminderNotification(
   const body = `Cần tưới: ${previewNames}${extraCount}. Tưới vào sáng sớm hoặc chiều mát để giữ ẩm rễ tốt nhất.`;
 
   playNotificationChime(false);
-  const sent = await dispatchBrowserPush(title, body, `daily-watering-${todayIso}`, '/pwa-192x192.png', {
-    url: '/',
-    type: 'daily-watering',
-  });
+  const sent = await dispatchBrowserPush(
+    title,
+    body,
+    `daily-watering-${todayIso}`,
+    '/pwa-192x192.png',
+    {
+      url: '/?tab=care-planner',
+      type: 'daily-watering',
+      plantIds: duePlants.map(p => p.id),
+    },
+    {
+      category: 'watering',
+      targetTab: 'care-planner',
+      level: 'info',
+      preferServerWebPush: options.force,
+    }
+  );
   if (sent) {
     localStorage.setItem(STORAGE_KEY_DAILY_WATER_DATE, todayIso);
   }
