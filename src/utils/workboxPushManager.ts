@@ -407,3 +407,28 @@ export function subscribeWorkboxSWMessages(handlers: {
   navigator.serviceWorker.addEventListener('message', onMessage);
   return () => navigator.serviceWorker.removeEventListener('message', onMessage);
 }
+
+export async function unsubscribeDeviceWebPush(): Promise<string | null> {
+  const reg = await getReadyRegistration();
+  let endpoint: string | null = currentPushSubscription?.endpoint || null;
+  try {
+    if (reg && 'pushManager' in reg) {
+      const sub = await reg.pushManager.getSubscription();
+      if (sub) {
+        endpoint = sub.endpoint;
+        await sub.unsubscribe().catch(() => {});
+      }
+    }
+    if (endpoint) {
+      await fetch('/api/push/unsubscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ endpoint }),
+      }).catch(() => {});
+    }
+  } catch {
+    // Ignore errors when push manager is unavailable
+  }
+  currentPushSubscription = null;
+  return endpoint;
+}

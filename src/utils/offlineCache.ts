@@ -1,5 +1,6 @@
 import { DiseaseEncyclopediaItem, VideoGuideItem, AgriStation } from '../types';
 import { DISEASE_ENCYCLOPEDIA, VIDEO_GUIDES, AGRI_STATIONS } from '../data/mockData';
+import { saveOfflineCareGuidesSnapshot } from './offlineOutbox';
 
 const CACHED_DISEASES_KEY = 'nongtro_cache_diseases';
 const CACHED_VIDEOS_KEY = 'nongtro_cache_videos';
@@ -67,6 +68,12 @@ export function initializeOfflineCache(): CacheMetadata {
     };
 
     localStorage.setItem(CACHED_META_KEY, JSON.stringify(meta));
+    void saveOfflineCareGuidesSnapshot({
+      diseases,
+      videos,
+      stations,
+      bookmarkedIds: getBookmarkedDiseaseIds(),
+    }).catch(() => {});
     return meta;
   } catch (err) {
     console.warn('Error initializing offline cache', err);
@@ -181,6 +188,12 @@ export function refreshOfflineCache(): CacheMetadata {
       offlineImageCount: DISEASE_ENCYCLOPEDIA.length + AGRI_STATIONS.length
     };
     localStorage.setItem(CACHED_META_KEY, JSON.stringify(meta));
+    void saveOfflineCareGuidesSnapshot({
+      diseases: DISEASE_ENCYCLOPEDIA,
+      videos: VIDEO_GUIDES,
+      stations: AGRI_STATIONS,
+      bookmarkedIds: getBookmarkedDiseaseIds(),
+    }).catch(() => {});
     return meta;
   } catch (e) {
     console.error(e);

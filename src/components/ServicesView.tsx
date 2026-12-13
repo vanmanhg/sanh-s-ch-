@@ -28,7 +28,7 @@ export const ServicesView: React.FC<ServicesViewProps> = ({
   preselectedPlant,
   onClearPreselectedPlant
 }) => {
-  const { unreadExpertCount, markExpertThreadRead } = useApp();
+  const { unreadExpertCount, markExpertThreadRead, localeTag, t } = useApp();
   const [activeTab, setActiveTab] = useState<'dm' | 'qa' | 'experts' | 'booking'>(
     initialSubTab || 'dm'
   );
@@ -77,7 +77,12 @@ export const ServicesView: React.FC<ServicesViewProps> = ({
       setBookingSuccess(false);
       setSelectedService(null);
       setBookingConfirmation(
-        `Đã đặt lịch thành công: "${serviceTitle}" (${date || 'Sớm nhất'} · ${time}). Kỹ thuật viên sẽ liên hệ số ${phone} trước khi đến.`
+        t('svcBookedSuccess', {
+          title: serviceTitle,
+          date: date || t('svcSoonest'),
+          time,
+          phone
+        })
       );
       setCustomerName('');
       setCustomerPhone('');
@@ -104,10 +109,10 @@ export const ServicesView: React.FC<ServicesViewProps> = ({
         <div>
           <h2 className="text-xl sm:text-2xl font-extrabold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
             <CalendarCheck className="w-7 h-7 text-emerald-600" />
-            <span>Tư Vấn Chuyên Gia & Dịch Vụ Chăm Cây</span>
+            <span>{t('svcTitle')}</span>
           </h2>
           <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400">
-            Nhắn tin trực tiếp 1-1 cùng chuyên gia nông nghiệp, hỏi đáp cá nhân hóa theo cây trồng hoặc đặt lịch chăm sóc tại nhà
+            {t('svcSubtitle')}
           </p>
         </div>
 
@@ -122,7 +127,7 @@ export const ServicesView: React.FC<ServicesViewProps> = ({
             }`}
           >
             <MessageCircle className="w-3.5 h-3.5" />
-            <span>Nhắn Tin Chuyên Gia</span>
+            <span>{t('svcTabDm')}</span>
             {unreadExpertCount > 0 && (
               <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-extrabold leading-none">
                 {unreadExpertCount}
@@ -140,7 +145,7 @@ export const ServicesView: React.FC<ServicesViewProps> = ({
             }`}
           >
             <HelpCircle className="w-3.5 h-3.5" />
-            <span>Hỏi Đáp Chuyên Gia</span>
+            <span>{t('svcTabQa')}</span>
           </button>
 
           <button
@@ -153,7 +158,7 @@ export const ServicesView: React.FC<ServicesViewProps> = ({
             }`}
           >
             <Users className="w-3.5 h-3.5" />
-            <span>Đội Ngũ Chuyên Gia</span>
+            <span>{t('svcTabExperts')}</span>
           </button>
 
           <button
@@ -166,7 +171,7 @@ export const ServicesView: React.FC<ServicesViewProps> = ({
             }`}
           >
             <CalendarCheck className="w-3.5 h-3.5" />
-            <span>Chăm Sóc Tại Nhà</span>
+            <span>{t('svcTabBooking')}</span>
           </button>
         </div>
       </div>
@@ -256,13 +261,13 @@ export const ServicesView: React.FC<ServicesViewProps> = ({
                     </span>
                   </div>
                   <span className="text-zinc-500 dark:text-zinc-400">
-                    {exp.experienceYears} năm kinh nghiệm
+                    {t('svcExpYears', { years: exp.experienceYears })}
                   </span>
                 </div>
 
                 <div className="space-y-1.5">
                   <span className="text-[11px] font-bold text-zinc-500 dark:text-zinc-400">
-                    Chuyên môn tư vấn:
+                    {t('svcSpecialtyLabel')}
                   </span>
                   <div className="flex flex-wrap gap-1">
                     {exp.specialty.map((sp, i) => (
@@ -285,16 +290,16 @@ export const ServicesView: React.FC<ServicesViewProps> = ({
                   className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                 >
                   <MessageCircle className="w-3.5 h-3.5" />
-                  <span>Nhắn Tin Tư Vấn</span>
+                  <span>{t('svcMessageExpertBtn')}</span>
                 </button>
 
                 <a
                   href={`tel:${exp.phone}`}
                   className="py-2.5 px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700 font-bold text-xs flex items-center justify-center gap-1 transition-colors"
-                  title={`Gọi ${exp.phone}`}
+                  title={t('svcCallTitle', { phone: exp.phone })}
                 >
                   <Phone className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>Gọi</span>
+                  <span>{t('svcCallShort')}</span>
                 </a>
               </div>
             </div>
@@ -321,7 +326,7 @@ export const ServicesView: React.FC<ServicesViewProps> = ({
                       {svc.title}
                     </h3>
                     <div className="text-base font-black text-emerald-600 dark:text-emerald-400 mt-1">
-                      {svc.pricePerSession.toLocaleString('vi-VN')} đ{' '}
+                      {svc.pricePerSession.toLocaleString(localeTag)} {t('svcCurrencySymbol')}{' '}
                       <span className="text-xs font-normal text-zinc-400">/ {svc.unit}</span>
                     </div>
                   </div>
@@ -346,7 +351,7 @@ export const ServicesView: React.FC<ServicesViewProps> = ({
                     onClick={() => setSelectedService(svc)}
                     className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 transition-colors cursor-pointer shadow-xs"
                   >
-                    Đặt Lịch Định Kỳ Ngay
+                    {t('svcBookNowBtn')}
                   </button>
                 </div>
               </div>
@@ -361,7 +366,7 @@ export const ServicesView: React.FC<ServicesViewProps> = ({
           <div className="bg-white dark:bg-zinc-900 rounded-3xl p-6 max-w-lg w-full border border-zinc-200 dark:border-zinc-800 shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-2 border-b border-zinc-100 dark:border-zinc-800">
               <div>
-                <span className="text-[10px] font-bold text-emerald-600 uppercase">Đặt Lịch Định Kỳ</span>
+                <span className="text-[10px] font-bold text-emerald-600 uppercase">{t('svcModalBadge')}</span>
                 <h3 className="font-extrabold text-sm sm:text-base text-zinc-900 dark:text-zinc-100">
                   {selectedService.title}
                 </h3>
@@ -375,7 +380,7 @@ export const ServicesView: React.FC<ServicesViewProps> = ({
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="font-semibold block mb-1 text-zinc-700 dark:text-zinc-300">
-                    Ngày hẹn mong muốn
+                    {t('svcLabelDate')}
                   </label>
                   <input
                     type="date"
@@ -387,29 +392,29 @@ export const ServicesView: React.FC<ServicesViewProps> = ({
                 </div>
                 <div>
                   <label className="font-semibold block mb-1 text-zinc-700 dark:text-zinc-300">
-                    Khung giờ thợ đến
+                    {t('svcLabelTime')}
                   </label>
                   <select
                     value={bookTime}
                     onChange={e => setBookTime(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200"
                   >
-                    <option value="08:00 - 10:00">Buổi sáng: 08:00 - 10:00</option>
-                    <option value="10:00 - 12:00">Buổi sáng: 10:00 - 12:00</option>
-                    <option value="14:00 - 16:00">Buổi chiều: 14:00 - 16:00</option>
-                    <option value="16:00 - 18:00">Buổi chiều: 16:00 - 18:00</option>
+                    <option value="08:00 - 10:00">{t('svcTimeMorning1')}</option>
+                    <option value="10:00 - 12:00">{t('svcTimeMorning2')}</option>
+                    <option value="14:00 - 16:00">{t('svcTimeAfternoon1')}</option>
+                    <option value="16:00 - 18:00">{t('svcTimeAfternoon2')}</option>
                   </select>
                 </div>
               </div>
 
               <div>
                 <label className="font-semibold block mb-1 text-zinc-700 dark:text-zinc-300">
-                  Họ và tên khách hàng
+                  {t('svcLabelName')}
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="Ví dụ: Lê Thị Ngọc"
+                  placeholder={t('svcPlaceholderName')}
                   value={customerName}
                   onChange={e => setCustomerName(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200"
@@ -418,12 +423,12 @@ export const ServicesView: React.FC<ServicesViewProps> = ({
 
               <div>
                 <label className="font-semibold block mb-1 text-zinc-700 dark:text-zinc-300">
-                  Số điện thoại liên hệ
+                  {t('svcLabelPhone')}
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="09xx..."
+                  placeholder={t('svcPlaceholderPhone')}
                   value={customerPhone}
                   onChange={e => setCustomerPhone(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200"
@@ -432,12 +437,12 @@ export const ServicesView: React.FC<ServicesViewProps> = ({
 
               <div>
                 <label className="font-semibold block mb-1 text-zinc-700 dark:text-zinc-300">
-                  Địa chỉ nhà / vườn (Khu vực kỹ thuật viên đến)
+                  {t('svcLabelAddress')}
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="Số nhà, đường, phường, quận..."
+                  placeholder={t('svcPlaceholderAddress')}
                   value={customerAddress}
                   onChange={e => setCustomerAddress(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200"
@@ -446,11 +451,11 @@ export const ServicesView: React.FC<ServicesViewProps> = ({
 
               <div>
                 <label className="font-semibold block mb-1 text-zinc-700 dark:text-zinc-300">
-                  Yêu cầu thêm (Số lượng cây, hiện trạng cây...)
+                  {t('svcLabelNotes')}
                 </label>
                 <textarea
                   rows={2}
-                  placeholder="Ví dụ: 5 chậu Monstera cần thay đất mới và xử lý vàng lá..."
+                  placeholder={t('svcPlaceholderNotes')}
                   value={customerNotes}
                   onChange={e => setCustomerNotes(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200"
@@ -463,14 +468,14 @@ export const ServicesView: React.FC<ServicesViewProps> = ({
                   onClick={() => setSelectedService(null)}
                   className="flex-1 py-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-bold"
                 >
-                  Hủy
+                  {t('svcCancel')}
                 </button>
                 <button
                   type="submit"
                   disabled={bookingSuccess}
                   className="flex-1 py-2.5 rounded-xl bg-emerald-600 text-white font-bold hover:bg-emerald-700 cursor-pointer shadow-md"
                 >
-                  {bookingSuccess ? 'Đang gửi thông tin...' : 'Xác Nhận Đặt Lịch'}
+                  {bookingSuccess ? t('svcSubmitting') : t('svcConfirmBook')}
                 </button>
               </div>
             </form>

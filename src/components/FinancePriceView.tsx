@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
+import { useSecurity } from '../context/SecurityContext';
+import { sanitizeCsvCell } from '../utils/clientCryptoVault';
 import { FarmTransaction } from '../types';
 import { MarketPriceView } from './MarketPriceView';
 import {
@@ -20,7 +22,8 @@ import {
 } from 'lucide-react';
 
 export const FinancePriceView: React.FC = () => {
-  const { transactions, addTransaction, deleteTransaction, t } = useApp();
+  const { transactions, addTransaction, deleteTransaction, localeTag, t } = useApp();
+  const { status: secStatus, requestSecurityVerification } = useSecurity();
   const [activeTab, setActiveTab] = useState<'finance' | 'market_prices' | 'yield_calc'>('finance');
   const [showAddTxModal, setShowAddTxModal] = useState<boolean>(false);
 
@@ -28,7 +31,7 @@ export const FinancePriceView: React.FC = () => {
   const [txType, setTxType] = useState<'income' | 'expense'>('expense');
   const [txCategory, setTxCategory] = useState<FarmTransaction['category']>('fertilizer');
   const [txAmount, setTxAmount] = useState<number>(500000);
-  const [txCropName, setTxCropName] = useState<string>('Vườn sầu riêng Ri6');
+  const [txCropName, setTxCropName] = useState<string>(() => t('finDefaultCropName'));
   const [txDescription, setTxDescription] = useState<string>('');
 
   // Season Yield Calculator state
@@ -55,22 +58,35 @@ export const FinancePriceView: React.FC = () => {
       category: txCategory,
       amount: Number(txAmount),
       cropName: txCropName,
-      description: txDescription || (txType === 'income' ? 'Bán nông sản' : 'Chi phí vật tư')
+      description: txDescription || (txType === 'income' ? t('finDefaultSaleDesc') : t('finDefaultExpenseDesc'))
     });
     setShowAddTxModal(false);
     setTxDescription('');
   };
 
-  const handleExportCSV = () => {
-    const headers = ['Mã Giao Dịch,Ngày,Loại,Hạng Mục,Cây Trồng,Mô Tả,Số Tiền (VND)'];
-    const rows = transactions.map(t =>
-      `"${t.id}","${t.date}","${t.type === 'income' ? 'Thu nhập' : 'Chi phí'}","${t.category}","${t.cropName}","${t.description.replace(/"/g, '""')}","${t.amount}"`
+  const handleExportCSV = async () => {
+    if (secStatus.totpEnabled) {
+      const check = await requestSecurityVerification('export_data', t('finVerifyExportDesc'));
+      if (!check.verified) return;
+    }
+
+    const headers = [t('finCsvHeaders')];
+    const rows = transactions.map(tx =>
+      [
+        sanitizeCsvCell(tx.id),
+        sanitizeCsvCell(tx.date),
+        sanitizeCsvCell(tx.type === 'income' ? t('finCsvTypeIncome') : t('finCsvTypeExpense')),
+        sanitizeCsvCell(tx.category),
+        sanitizeCsvCell(tx.cropName),
+        sanitizeCsvCell(tx.description),
+        sanitizeCsvCell(tx.amount),
+      ].join(',')
     );
     const summary = [
       '',
-      `"Tổng Thu Nhập:","${totalIncome}"`,
-      `"Tổng Chi Phí:","${totalExpense}"`,
-      `"Lợi Nhuận Thuần:","${netProfit}"`
+      `${sanitizeCsvCell(t('finCsvTotalIncome'))},${sanitizeCsvCell(totalIncome)}`,
+      `${sanitizeCsvCell(t('finCsvTotalExpense'))},${sanitizeCsvCell(totalExpense)}`,
+      `${sanitizeCsvCell(t('finCsvNetProfit'))},${sanitizeCsvCell(netProfit)}`,
     ];
 
     const csvContent = '\uFEFF' + [headers, ...rows, ...summary].join('\n');
@@ -82,6 +98,7 @@ export const FinancePriceView: React.FC = () => {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   // Yield Calculator logic
@@ -114,10 +131,10 @@ export const FinancePriceView: React.FC = () => {
         <div>
           <h2 className="text-xl sm:text-2xl font-extrabold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
             <BadgeDollarSign className="w-7 h-7 text-emerald-600" />
-            <span>Quản Lý Chi Phí Canh Tác & Giá Nông Sản</span>
+            <span>{t('finTitle')}</span>
           </h2>
           <p className="text-xs sm:text-sm text-zinc-500">
-            Theo dõi dòng tiền, xuất báo cáo tài chính hàng tháng và dự báo giá nông sản thị trường
+            {t('finSubtitle')}
           </p>
         </div>
 
@@ -131,7 +148,7 @@ export const FinancePriceView: React.FC = () => {
                 : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900'
             }`}
           >
-            Sổ Thu Chi Canh Tác
+            {t('finTabLedger')}
           </button>
           <button
             onClick={() => setActiveTab('market_prices')}
@@ -141,7 +158,7 @@ export const FinancePriceView: React.FC = () => {
                 : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900'
             }`}
           >
-            Giá Nông Sản Hôm Nay
+            {t('finTabMarketPrices')}
           </button>
           <button
             onClick={() => setActiveTab('yield_calc')}
@@ -151,7 +168,7 @@ export const FinancePriceView: React.FC = () => {
                 : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900'
             }`}
           >
-            Ước Tính Năng Suất & Lãi
+            {t('finTabYieldCalc')}
           </button>
         </div>
       </div>
@@ -164,25 +181,27 @@ export const FinancePriceView: React.FC = () => {
             <div className="bg-white dark:bg-zinc-900 p-5 rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-xs space-y-1">
               <span className="text-xs text-zinc-500 font-semibold">{t('totalIncome')}</span>
               <div className="text-2xl font-black text-emerald-600 dark:text-emerald-400">
-                +{totalIncome.toLocaleString('vi-VN')} đ
+                +{totalIncome.toLocaleString(localeTag)} {t('svcCurrencySymbol')}
               </div>
-              <span className="text-[11px] text-zinc-400">Từ bán sầu riêng, rau củ quả</span>
+              <span className="text-[11px] text-zinc-400">{t('finIncomeSourceHint')}</span>
             </div>
 
             <div className="bg-white dark:bg-zinc-900 p-5 rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-xs space-y-1">
               <span className="text-xs text-zinc-500 font-semibold">{t('totalExpense')}</span>
               <div className="text-2xl font-black text-rose-600 dark:text-rose-400">
-                -{totalExpense.toLocaleString('vi-VN')} đ
+                -{totalExpense.toLocaleString(localeTag)} {t('svcCurrencySymbol')}
               </div>
-              <span className="text-[11px] text-zinc-400">Phân bón, giống, nhân công</span>
+              <span className="text-[11px] text-zinc-400">{t('finExpenseSourceHint')}</span>
             </div>
 
             <div className="bg-gradient-to-tr from-emerald-600 to-teal-600 p-5 rounded-2xl text-white shadow-md shadow-emerald-700/20 space-y-1">
               <span className="text-xs opacity-90 font-semibold">{t('netProfit')}</span>
               <div className="text-2xl font-black">
-                {netProfit >= 0 ? '+' : ''}{netProfit.toLocaleString('vi-VN')} đ
+                {netProfit >= 0 ? '+' : ''}{netProfit.toLocaleString(localeTag)} {t('svcCurrencySymbol')}
               </div>
-              <span className="text-[11px] opacity-90">Tỷ suất sinh lời: ~{totalIncome > 0 ? Math.round((netProfit / totalIncome) * 100) : 0}%</span>
+              <span className="text-[11px] opacity-90">
+                {t('finProfitMargin', { pct: totalIncome > 0 ? Math.round((netProfit / totalIncome) * 100) : 0 })}
+              </span>
             </div>
           </div>
 
@@ -190,7 +209,7 @@ export const FinancePriceView: React.FC = () => {
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-white dark:bg-zinc-900 p-3.5 rounded-2xl border border-zinc-200 dark:border-zinc-800">
             <h3 className="font-extrabold text-sm text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
               <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-              <span>Nhật Ký Giao Dịch Canh Tác Hàng Tháng</span>
+              <span>{t('finMonthlyLedgerTitle')}</span>
             </h3>
 
             <div className="flex items-center gap-2 w-full sm:w-auto">
@@ -248,7 +267,7 @@ export const FinancePriceView: React.FC = () => {
                           tx.type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
                         }`}
                       >
-                        {tx.type === 'income' ? '+' : '-'}{tx.amount.toLocaleString('vi-VN')} đ
+                        {tx.type === 'income' ? '+' : '-'}{tx.amount.toLocaleString(localeTag)} {t('svcCurrencySymbol')}
                       </div>
                       <span className="text-[10px] text-zinc-400 capitalize">{tx.category}</span>
                     </div>
@@ -256,7 +275,7 @@ export const FinancePriceView: React.FC = () => {
                     <button
                       onClick={() => deleteTransaction(tx.id)}
                       className="p-1.5 text-zinc-400 hover:text-rose-600 transition-colors cursor-pointer"
-                      title="Xóa khoản này"
+                      title={t('finDeleteTxTitle')}
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -280,10 +299,10 @@ export const FinancePriceView: React.FC = () => {
             <Calculator className="w-6 h-6 text-emerald-600" />
             <div>
               <h3 className="font-extrabold text-base sm:text-lg text-zinc-900 dark:text-zinc-100">
-                Mô Phỏng Năng Suất & Dự Báo Doanh Thu Mùa Vụ
+                {t('finYieldTitle')}
               </h3>
               <p className="text-xs text-zinc-500">
-                Tính toán sản lượng dự kiến và chi phí đầu vào để lên kế hoạch thu hoạch đạt giá cao nhất
+                {t('finYieldSubtitle')}
               </p>
             </div>
           </div>
@@ -291,22 +310,22 @@ export const FinancePriceView: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
             <div>
               <label className="font-semibold block mb-1 text-zinc-700 dark:text-zinc-300">
-                Loại cây trồng canh tác
+                {t('finYieldCropLabel')}
               </label>
               <select
                 value={cropType}
                 onChange={e => setCropType(e.target.value)}
                 className="w-full px-3 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 font-bold"
               >
-                <option value="saurieng">Sầu Riêng Ri6 / Monthong</option>
-                <option value="lua">Lúa Gạo OM 5451</option>
-                <option value="rausach">Rau Ăn Lá Nhà Lưới</option>
+                <option value="saurieng">{t('finCropDurian')}</option>
+                <option value="lua">{t('finCropRice')}</option>
+                <option value="rausach">{t('finCropVeg')}</option>
               </select>
             </div>
 
             <div>
               <label className="font-semibold block mb-1 text-zinc-700 dark:text-zinc-300">
-                Quy mô diện tích (Sào - 1000m²)
+                {t('finAcreageLabel')}
               </label>
               <input
                 type="number"
@@ -319,7 +338,7 @@ export const FinancePriceView: React.FC = () => {
             {cropType === 'saurieng' && (
               <div>
                 <label className="font-semibold block mb-1 text-zinc-700 dark:text-zinc-300">
-                  Số lượng gốc cây đang cho trái
+                  {t('finTreesCountLabel')}
                 </label>
                 <input
                   type="number"
@@ -334,23 +353,23 @@ export const FinancePriceView: React.FC = () => {
           {/* Results Preview */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t border-zinc-100 dark:border-zinc-800">
             <div className="p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700/60 text-center space-y-1">
-              <span className="text-xs text-zinc-500">Sản lượng dự kiến thu hoạch</span>
+              <span className="text-xs text-zinc-500">{t('finEstOutputLabel')}</span>
               <div className="text-xl font-extrabold text-emerald-600">
-                {yieldData.totalKg.toLocaleString('vi-VN')} {yieldData.unit}
+                {yieldData.totalKg.toLocaleString(localeTag)} {yieldData.unit}
               </div>
             </div>
 
             <div className="p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700/60 text-center space-y-1">
-              <span className="text-xs text-zinc-500">Chi phí đầu tư ước tính</span>
+              <span className="text-xs text-zinc-500">{t('finEstCostLabel')}</span>
               <div className="text-xl font-extrabold text-rose-500">
-                {yieldData.estCost.toLocaleString('vi-VN')} đ
+                {yieldData.estCost.toLocaleString(localeTag)} {t('svcCurrencySymbol')}
               </div>
             </div>
 
             <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 text-center space-y-1">
-              <span className="text-xs font-bold text-emerald-800 dark:text-emerald-300">Lợi nhuận ròng dự phóng</span>
+              <span className="text-xs font-bold text-emerald-800 dark:text-emerald-300">{t('finEstProfitLabel')}</span>
               <div className="text-xl font-black text-emerald-700 dark:text-emerald-300">
-                +{yieldData.profit.toLocaleString('vi-VN')} đ
+                +{yieldData.profit.toLocaleString(localeTag)} {t('svcCurrencySymbol')}
               </div>
             </div>
           </div>
@@ -363,7 +382,7 @@ export const FinancePriceView: React.FC = () => {
           <div className="bg-white dark:bg-zinc-900 rounded-3xl p-6 max-w-md w-full border border-zinc-200 dark:border-zinc-800 shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-2 border-b border-zinc-100 dark:border-zinc-800">
               <h3 className="font-bold text-sm text-zinc-900 dark:text-zinc-100">
-                Ghi Chép Thu / Chi Canh Tác
+                {t('finModalTitle')}
               </h3>
               <button onClick={() => setShowAddTxModal(false)}>
                 <X className="w-5 h-5 text-zinc-400" />
@@ -381,7 +400,7 @@ export const FinancePriceView: React.FC = () => {
                       : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300'
                   }`}
                 >
-                  Khoản Chi Ra (-)
+                  {t('finTypeExpenseBtn')}
                 </button>
                 <button
                   type="button"
@@ -392,13 +411,13 @@ export const FinancePriceView: React.FC = () => {
                       : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300'
                   }`}
                 >
-                  Khoản Thu Vào (+)
+                  {t('finTypeIncomeBtn')}
                 </button>
               </div>
 
               <div>
                 <label className="font-semibold block mb-1 text-zinc-700 dark:text-zinc-300">
-                  Số tiền (VNĐ)
+                  {t('finAmountLabel')}
                 </label>
                 <input
                   type="number"
@@ -411,26 +430,26 @@ export const FinancePriceView: React.FC = () => {
 
               <div>
                 <label className="font-semibold block mb-1 text-zinc-700 dark:text-zinc-300">
-                  Hạng mục
+                  {t('finCategoryLabel')}
                 </label>
                 <select
                   value={txCategory}
                   onChange={e => setTxCategory(e.target.value as any)}
                   className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200"
                 >
-                  <option value="fertilizer">Phân bón hữu cơ / vô cơ</option>
-                  <option value="pesticide">Thuốc BVTV sinh học</option>
-                  <option value="seeds">Cây giống & Hạt giống</option>
-                  <option value="labor">Thuê nhân công & máy móc</option>
-                  <option value="irrigation">Hệ thống tưới & điện nước</option>
-                  <option value="harvest_sale">Bán nông sản thu hoạch</option>
-                  <option value="other">Khoản mục khác</option>
+                  <option value="fertilizer">{t('finCatFertilizer')}</option>
+                  <option value="pesticide">{t('finCatPesticide')}</option>
+                  <option value="seeds">{t('finCatSeeds')}</option>
+                  <option value="labor">{t('finCatLabor')}</option>
+                  <option value="irrigation">{t('finCatIrrigation')}</option>
+                  <option value="harvest_sale">{t('finCatHarvestSale')}</option>
+                  <option value="other">{t('finCatOther')}</option>
                 </select>
               </div>
 
               <div>
                 <label className="font-semibold block mb-1 text-zinc-700 dark:text-zinc-300">
-                  Vườn / Cây trồng áp dụng
+                  {t('finCropInputLabel')}
                 </label>
                 <input
                   type="text"
@@ -443,11 +462,11 @@ export const FinancePriceView: React.FC = () => {
 
               <div>
                 <label className="font-semibold block mb-1 text-zinc-700 dark:text-zinc-300">
-                  Mô tả chi tiết
+                  {t('finDescLabel')}
                 </label>
                 <input
                   type="text"
-                  placeholder="Ví dụ: Mua 10 bao phân trùn quế bón đón lộc..."
+                  placeholder={t('finDescPlaceholder')}
                   value={txDescription}
                   onChange={e => setTxDescription(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200"
@@ -460,13 +479,13 @@ export const FinancePriceView: React.FC = () => {
                   onClick={() => setShowAddTxModal(false)}
                   className="flex-1 py-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-bold"
                 >
-                  Hủy
+                  {t('svcCancel')}
                 </button>
                 <button
                   type="submit"
                   className="flex-1 py-2.5 rounded-xl bg-emerald-600 text-white font-bold hover:bg-emerald-700 cursor-pointer"
                 >
-                  Lưu Giao Dịch
+                  {t('finSaveTxBtn')}
                 </button>
               </div>
             </form>

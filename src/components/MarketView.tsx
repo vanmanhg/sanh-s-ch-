@@ -1,5 +1,8 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
+import { useFirebaseAuth } from '../context/FirebaseAuthContext';
+import { useSecurity } from '../context/SecurityContext';
+import { maskAddress, maskName, maskPhone } from '../utils/clientCryptoVault';
 import { MarketItem, MarketOrder, ProductReview } from '../types';
 import {
   ShoppingBag,
@@ -30,7 +33,10 @@ import {
   Image as ImageIcon,
   Check,
   Percent,
-  BadgeAlert
+  BadgeAlert,
+  Eye,
+  EyeOff,
+  Lock
 } from 'lucide-react';
 
 export const MarketView: React.FC = () => {
@@ -46,8 +52,16 @@ export const MarketView: React.FC = () => {
     placeMarketOrder,
     updateOrderStatus,
     addProductReview,
+    localeTag,
     t
   } = useApp();
+  const { user: firebaseUser } = useFirebaseAuth();
+  const {
+    status: securityStatus,
+    piiRevealed,
+    requestSecurityVerification,
+    toggleRevealPii,
+  } = useSecurity();
 
   // Navigation sub-tab inside Market
   const [activeMarketTab, setActiveMarketTab] = useState<'browse' | 'sell' | 'orders'>('browse');
@@ -73,11 +87,17 @@ export const MarketView: React.FC = () => {
   // Cart detail product quantity selection
   const [itemDetailQty, setItemDetailQty] = useState<number>(1);
 
-  // Checkout form state
-  const [buyerName, setBuyerName] = useState<string>('David Khang');
-  const [buyerPhone, setBuyerPhone] = useState<string>('0988.888.386');
-  const [buyerAddress, setBuyerAddress] = useState<string>('Đường Song Hành, Huyện Hóc Môn, TP. Hồ Chí Minh');
-  const [buyerNotes, setBuyerNotes] = useState<string>('Gọi trước khi giao 15 phút');
+  // Checkout form state (empty until filled by user)
+  const [buyerName, setBuyerName] = useState<string>('');
+  const [buyerPhone, setBuyerPhone] = useState<string>('');
+  const [buyerAddress, setBuyerAddress] = useState<string>('');
+  const [buyerNotes, setBuyerNotes] = useState<string>('');
+
+  useEffect(() => {
+    if (firebaseUser?.displayName && !buyerName) {
+      setBuyerName(firebaseUser.displayName);
+    }
+  }, [firebaseUser?.displayName]);
   const [selectedCarrier, setSelectedCarrier] = useState<'ghtk' | 'viettel' | 'express' | 'pickup'>('ghtk');
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<'cod' | 'vietqr' | 'momo' | 'vnpay'>('cod');
   const [voucherCodeInput, setVoucherCodeInput] = useState<string>('');
@@ -89,12 +109,12 @@ export const MarketView: React.FC = () => {
   const [newCategory, setNewCategory] = useState<MarketItem['category']>('plant');
   const [newPrice, setNewPrice] = useState<number>(50000);
   const [newOriginalPrice, setNewOriginalPrice] = useState<number>(65000);
-  const [newUnit, setNewUnit] = useState<string>('Chậu');
+  const [newUnit, setNewUnit] = useState<string>(() => t('mktDefaultUnit'));
   const [newStock, setNewStock] = useState<number>(20);
-  const [newSellerName, setNewSellerName] = useState<string>('Vườn Nhà Tôi');
+  const [newSellerName, setNewSellerName] = useState<string>(() => t('mktDefaultSellerName'));
   const [newSellerPhone, setNewSellerPhone] = useState<string>('0909.123.456');
   const [newSellerZalo, setNewSellerZalo] = useState<string>('0909123456');
-  const [newLocation, setNewLocation] = useState<string>('TP. Hồ Chí Minh');
+  const [newLocation, setNewLocation] = useState<string>(() => t('mktDefaultLocation'));
   const [newDescription, setNewDescription] = useState<string>('');
   const [newIsOrganic, setNewIsOrganic] = useState<boolean>(true);
   const [newImageUrl, setNewImageUrl] = useState<string>('https://images.unsplash.com/photo-1592841200221-a6898f307baa?auto=format&fit=crop&w=600&q=80');
@@ -104,34 +124,34 @@ export const MarketView: React.FC = () => {
   const SHIPPING_CARRIERS = [
     {
       id: 'ghtk' as const,
-      name: 'Giao Hàng Tiết Kiệm (GHTK)',
-      subtitle: 'Chuyên vận chuyển cây giống & hạt giống',
+      name: t('mktCarrierGhtkName'),
+      subtitle: t('mktCarrierGhtkSub'),
       fee: 25000,
-      estimateDays: '2 - 3 ngày',
+      estimateDays: t('mktCarrierGhtkEta'),
       icon: '🚚'
     },
     {
       id: 'viettel' as const,
-      name: 'Viettel Post Nông Nghiệp Hỏa Tốc',
-      subtitle: 'Thùng xốp chống dập nát, bảo vệ cây sống 24h',
+      name: t('mktCarrierViettelName'),
+      subtitle: t('mktCarrierViettelSub'),
       fee: 35000,
-      estimateDays: '24 giờ',
+      estimateDays: t('mktCarrierViettelEta'),
       icon: '⚡'
     },
     {
       id: 'express' as const,
-      name: 'Giao Nhanh Nội Thành (Ahamove / Grab)',
-      subtitle: 'Nhận ngay trong ngày (áp dụng nội tỉnh/thành phố)',
+      name: t('mktCarrierExpressName'),
+      subtitle: t('mktCarrierExpressSub'),
       fee: 45000,
-      estimateDays: '2 - 4 giờ',
+      estimateDays: t('mktCarrierExpressEta'),
       icon: '🛵'
     },
     {
       id: 'pickup' as const,
-      name: 'Tự Đến Vườn Lấy Hàng',
-      subtitle: 'Giao lưu trực tiếp với nhà vườn, kiểm tra cây thoải mái',
+      name: t('mktCarrierPickupName'),
+      subtitle: t('mktCarrierPickupSub'),
       fee: 0,
-      estimateDays: 'Nhận trong ngày',
+      estimateDays: t('mktCarrierPickupEta'),
       icon: '🏡'
     }
   ];
@@ -205,16 +225,27 @@ export const MarketView: React.FC = () => {
         maxDiscount: 80000
       });
     } else {
-      setVoucherError('Mã giảm giá không hợp lệ hoặc đã hết hạn.');
+      setVoucherError(t('mktVoucherInvalid'));
     }
   };
 
-  // Place order handler
-  const handlePlaceOrder = (e: React.FormEvent) => {
+  // Place order handler with optional 2FA transaction step-up verification
+  const handlePlaceOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (cart.length === 0) return;
     if (!buyerName || !buyerPhone || !buyerAddress) {
       return;
+    }
+
+    if (securityStatus.totpEnabled && securityStatus.stepUpRequiredForTx) {
+      const check = await requestSecurityVerification(
+        'market_checkout',
+        t('mktConfirmOrder2fa', {
+          total: cartGrandTotal.toLocaleString(localeTag),
+          currency: t('svcCurrencySymbol')
+        })
+      );
+      if (!check.verified) return;
     }
 
     const newOrder = placeMarketOrder({
@@ -250,7 +281,7 @@ export const MarketView: React.FC = () => {
     if (!selectedProduct || !reviewContent.trim()) return;
 
     addProductReview(selectedProduct.id, {
-      authorName: reviewAuthor.trim() || 'Người Mua Đã Xác Thực',
+      authorName: reviewAuthor.trim() || t('mktVerifiedBuyerDefault'),
       rating: reviewRating,
       content: reviewContent.trim(),
       verifiedPurchase: true
@@ -276,17 +307,17 @@ export const MarketView: React.FC = () => {
       category: newCategory,
       price: newPrice,
       originalPrice: newOriginalPrice > newPrice ? newOriginalPrice : newPrice,
-      unit: newUnit.trim() || 'Sản phẩm',
+      unit: newUnit.trim() || t('mktDefaultListingUnit'),
       stock: newStock || 1,
-      sellerName: newSellerName.trim() || 'Nhà Vườn Tự Nhiên',
+      sellerName: newSellerName.trim() || t('mktDefaultListingSeller'),
       sellerPhone: newSellerPhone.trim(),
       sellerZalo: newSellerZalo.trim() || newSellerPhone.trim(),
-      sellerBadge: newIsOrganic ? 'Nhà Vườn Hữu Cơ' : 'Thành Viên Vườn Xanh',
+      sellerBadge: newIsOrganic ? t('mktBadgeOrganicSeller') : t('mktBadgeMemberSeller'),
       sellerResponseRate: 98,
       sellerJoinYear: 2026,
-      location: newLocation.trim() || 'Toàn quốc',
+      location: newLocation.trim() || t('mktNationwide'),
       imageUrl: newImageUrl,
-      description: newDescription.trim() || 'Sản phẩm chất lượng từ vườn nhà, được tuyển chọn kỹ càng.',
+      description: newDescription.trim() || t('mktDefaultListingDesc'),
       isOrganic: newIsOrganic,
       shippingCarriers: ['ghtk', 'viettel', 'express', 'pickup']
     });
@@ -310,13 +341,13 @@ export const MarketView: React.FC = () => {
         <div className="space-y-2 relative z-10">
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/20 backdrop-blur-md text-emerald-100 text-xs font-bold">
             <Store className="w-3.5 h-3.5 text-amber-300" />
-            <span>Sàn Thương Mại Làm Vườn & Cây Giống Toàn Quốc</span>
+            <span>{t('mktBannerBadge')}</span>
           </div>
           <h2 className="text-xl sm:text-3xl font-black tracking-tight">
-            Chợ Hạt Giống, Cây Cảnh & Vật Tư Xanh
+            {t('mktBannerTitle')}
           </h2>
           <p className="text-xs sm:text-sm text-emerald-100/90 max-w-xl leading-relaxed">
-            Hệ thống mua bán cây giống an toàn với <strong>bảo hiểm Escrow 48h</strong>: đổi trả 100% nếu cây héo úa hoặc hạt lép. Vận chuyển chuyên dụng giữ cây tươi sống.
+            {t('mktBannerDesc')}
           </p>
         </div>
 
@@ -331,7 +362,7 @@ export const MarketView: React.FC = () => {
             }`}
           >
             <ShoppingBag className="w-4 h-4" />
-            <span>Sàn Mua Sắm</span>
+            <span>{t('mktTabBrowse')}</span>
           </button>
 
           <button
@@ -343,7 +374,7 @@ export const MarketView: React.FC = () => {
             }`}
           >
             <Plus className="w-4 h-4" />
-            <span>Đăng Bán Ngay</span>
+            <span>{t('mktTabSell')}</span>
           </button>
 
           <button
@@ -355,7 +386,7 @@ export const MarketView: React.FC = () => {
             }`}
           >
             <Package className="w-4 h-4" />
-            <span>Đơn Mua Của Tôi ({marketOrders.length})</span>
+            <span>{t('mktTabOrders', { count: marketOrders.length })}</span>
           </button>
 
           {/* Cart Floating Button */}
@@ -364,7 +395,7 @@ export const MarketView: React.FC = () => {
             className="flex-1 md:flex-initial relative flex items-center justify-center gap-2 px-4 py-2.5 bg-amber-400 hover:bg-amber-300 text-amber-950 font-black text-xs rounded-2xl shadow-lg transition-all cursor-pointer"
           >
             <ShoppingCart className="w-4 h-4" />
-            <span>Giỏ ({cart.reduce((s, c) => s + c.quantity, 0)})</span>
+            <span>{t('mktCartCountBtn', { count: cart.reduce((s, c) => s + c.quantity, 0) })}</span>
             {cart.length > 0 && (
               <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-ping absolute -top-1 -right-1" />
             )}
@@ -387,7 +418,7 @@ export const MarketView: React.FC = () => {
                   type="text"
                   value={searchQuery}
                   onChange={e => setSearchQuery(e.target.value)}
-                  placeholder="Tìm kiếm hạt giống F1, cây cảnh, sen đá, trầu bà, kéo cắt cành, đất sạch..."
+                  placeholder={t('mktSearchPlaceholder')}
                   className="w-full pl-10 pr-4 py-2.5 rounded-2xl bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700 text-xs sm:text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 />
                 {searchQuery && (
@@ -402,17 +433,17 @@ export const MarketView: React.FC = () => {
 
               {/* Sorter Selector */}
               <div className="flex items-center gap-2 w-full md:w-auto shrink-0">
-                <span className="text-xs text-zinc-500 whitespace-nowrap">Sắp xếp:</span>
+                <span className="text-xs text-zinc-500 whitespace-nowrap">{t('mktSortLabel')}</span>
                 <select
                   value={sortBy}
                   onChange={e => setSortBy(e.target.value as any)}
                   className="flex-1 md:flex-initial py-2 px-3 rounded-2xl bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-700 dark:text-zinc-200 cursor-pointer focus:outline-none"
                 >
-                  <option value="popular">Bán Chạy Nhất</option>
-                  <option value="rating">Đánh Giá Cao Nhất (⭐)</option>
-                  <option value="newest">Hàng Mới Lên Kệ</option>
-                  <option value="price_asc">Giá: Thấp đến Cao</option>
-                  <option value="price_desc">Giá: Cao đến Thấp</option>
+                  <option value="popular">{t('mktSortPopular')}</option>
+                  <option value="rating">{t('mktSortRating')}</option>
+                  <option value="newest">{t('mktSortNewest')}</option>
+                  <option value="price_asc">{t('mktSortPriceAsc')}</option>
+                  <option value="price_desc">{t('mktSortPriceDesc')}</option>
                 </select>
 
                 {/* Organic Filter Toggle */}
@@ -425,7 +456,7 @@ export const MarketView: React.FC = () => {
                   }`}
                 >
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>VietGAP / Hữu Cơ</span>
+                  <span>{t('mktOrganicFilter')}</span>
                 </button>
               </div>
             </div>
@@ -433,13 +464,13 @@ export const MarketView: React.FC = () => {
             {/* Category Pills */}
             <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pt-1">
               {[
-                { id: 'all', label: 'Tất Cả Sản Phẩm', icon: '🌿' },
-                { id: 'seed', label: 'Hạt Giống Thuần & F1', icon: '🌱' },
-                { id: 'plant', label: 'Cây Cảnh & Bonsai', icon: '🪴' },
-                { id: 'fertilizer', label: 'Phân Bón & Dinh Dưỡng', icon: '🧪' },
-                { id: 'supplies', label: 'Đất Trồng & Giá Thể', icon: '🪵' },
-                { id: 'tool', label: 'Dụng Cụ & Thiết Bị Tưới', icon: '✂️' },
-                { id: 'produce', label: 'Nông Sản Chín Cây', icon: '🍈' }
+                { id: 'all', label: t('mktCatAll'), icon: '🌿' },
+                { id: 'seed', label: t('mktCatSeed'), icon: '🌱' },
+                { id: 'plant', label: t('mktCatPlant'), icon: '🪴' },
+                { id: 'fertilizer', label: t('mktCatFertilizer'), icon: '🧪' },
+                { id: 'supplies', label: t('mktCatSupplies'), icon: '🪵' },
+                { id: 'tool', label: t('mktCatTool'), icon: '✂️' },
+                { id: 'produce', label: t('mktCatProduce'), icon: '🍈' }
               ].map(cat => (
                 <button
                   key={cat.id}
@@ -464,8 +495,8 @@ export const MarketView: React.FC = () => {
                 <ShieldCheck className="w-5 h-5" />
               </div>
               <div>
-                <strong className="text-zinc-900 dark:text-zinc-100 block">Thanh Toán Tạm Giữ Escrow</strong>
-                <span className="text-zinc-600 dark:text-zinc-400">Tiền được giữ 48h cho tới khi bạn nhận cây khỏe</span>
+                <strong className="text-zinc-900 dark:text-zinc-100 block">{t('mktSafetyEscrowTitle')}</strong>
+                <span className="text-zinc-600 dark:text-zinc-400">{t('mktSafetyEscrowDesc')}</span>
               </div>
             </div>
 
@@ -474,8 +505,8 @@ export const MarketView: React.FC = () => {
                 <Truck className="w-5 h-5" />
               </div>
               <div>
-                <strong className="text-zinc-900 dark:text-zinc-100 block">Vận Chuyển Cây Sống Chuyên Biệt</strong>
-                <span className="text-zinc-600 dark:text-zinc-400">Hộp xốp cố định gốc, bảo đảm không dập rễ</span>
+                <strong className="text-zinc-900 dark:text-zinc-100 block">{t('mktSafetyShipTitle')}</strong>
+                <span className="text-zinc-600 dark:text-zinc-400">{t('mktSafetyShipDesc')}</span>
               </div>
             </div>
 
@@ -484,8 +515,8 @@ export const MarketView: React.FC = () => {
                 <Star className="w-5 h-5" />
               </div>
               <div>
-                <strong className="text-zinc-900 dark:text-zinc-100 block">Đánh Giá Người Bán Minh Bạch</strong>
-                <span className="text-zinc-600 dark:text-zinc-400">100% review từ người mua đã xác thực đơn hàng</span>
+                <strong className="text-zinc-900 dark:text-zinc-100 block">{t('mktSafetyReviewTitle')}</strong>
+                <span className="text-zinc-600 dark:text-zinc-400">{t('mktSafetyReviewDesc')}</span>
               </div>
             </div>
           </div>
@@ -497,10 +528,10 @@ export const MarketView: React.FC = () => {
                 <ShoppingBag className="w-8 h-8" />
               </div>
               <h3 className="text-base font-extrabold text-zinc-800 dark:text-zinc-200">
-                Không tìm thấy sản phẩm phù hợp
+                {t('mktEmptyTitle')}
               </h3>
               <p className="text-xs text-zinc-500 max-w-sm mx-auto">
-                Hãy thử đổi từ khóa tìm kiếm hoặc chọn danh mục khác để xem thêm nhiều cây giống và vật tư hấp dẫn.
+                {t('mktEmptyDesc')}
               </p>
               <button
                 onClick={() => {
@@ -510,7 +541,7 @@ export const MarketView: React.FC = () => {
                 }}
                 className="px-4 py-2 bg-emerald-600 text-white text-xs font-bold rounded-xl hover:bg-emerald-700"
               >
-                Xóa Bộ Lọc
+                {t('mktClearFilters')}
               </button>
             </div>
           ) : (
@@ -542,7 +573,7 @@ export const MarketView: React.FC = () => {
                         <div className="absolute top-2.5 left-2.5 flex flex-col gap-1 items-start">
                           {item.isOrganic && (
                             <span className="px-2 py-0.5 rounded-lg text-[10px] font-extrabold bg-emerald-600 text-white backdrop-blur-xs shadow-xs">
-                              Hữu Cơ
+                              {t('mktOrganicBadge')}
                             </span>
                           )}
                           <span className="px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-black/60 text-white backdrop-blur-xs">
@@ -567,11 +598,11 @@ export const MarketView: React.FC = () => {
                         {/* Price */}
                         <div className="flex items-baseline gap-2">
                           <span className="text-base sm:text-lg font-black text-rose-600 dark:text-rose-400">
-                            {item.price.toLocaleString('vi-VN')} đ
+                            {item.price.toLocaleString(localeTag)} {t('svcCurrencySymbol')}
                           </span>
                           {item.originalPrice && item.originalPrice > item.price && (
                             <span className="text-xs text-zinc-400 line-through">
-                              {item.originalPrice.toLocaleString('vi-VN')} đ
+                              {item.originalPrice.toLocaleString(localeTag)} {t('svcCurrencySymbol')}
                             </span>
                           )}
                         </div>
@@ -583,7 +614,7 @@ export const MarketView: React.FC = () => {
                             <span>{item.rating}</span>
                             <span className="text-zinc-400 font-normal">({item.reviewsCount})</span>
                           </div>
-                          <span>Đã bán {item.soldCount || 10}+</span>
+                          <span>{t('mktSoldCount', { count: item.soldCount || 10 })}</span>
                         </div>
 
                         {/* Seller name & Location */}
@@ -607,7 +638,7 @@ export const MarketView: React.FC = () => {
                         className="flex-1 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
                       >
                         <ShoppingCart className="w-3.5 h-3.5" />
-                        <span>Thêm Vào Giỏ</span>
+                        <span>{t('mktAddToCart')}</span>
                       </button>
 
                       <button
@@ -617,7 +648,7 @@ export const MarketView: React.FC = () => {
                           setItemDetailQty(1);
                         }}
                         className="p-2 rounded-xl text-zinc-500 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-zinc-800 transition-colors"
-                        title="Xem chi tiết & đánh giá"
+                        title={t('mktViewDetailTitle')}
                       >
                         <ChevronRight className="w-4 h-4" />
                       </button>
@@ -638,20 +669,20 @@ export const MarketView: React.FC = () => {
           <div>
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200 text-xs font-bold mb-2">
               <Plus className="w-3.5 h-3.5" />
-              <span>Gian Hàng Nông Dân & Nhà Vườn</span>
+              <span>{t('mktSellBadge')}</span>
             </div>
             <h3 className="text-xl sm:text-2xl font-black text-zinc-900 dark:text-zinc-100">
-              Niêm Yết Bán Cây Giống, Hạt Giống & Vật Tư
+              {t('mktSellTitle')}
             </h3>
             <p className="text-xs sm:text-sm text-zinc-500 mt-1">
-              Đưa sản phẩm nhà vườn của bạn tiếp cận hàng ngàn người yêu cây cảnh trên toàn quốc. Hỗ trợ đơn vị vận chuyển lấy hàng tận nơi.
+              {t('mktSellSubtitle')}
             </p>
           </div>
 
           {listingSuccess && (
             <div className="p-4 rounded-2xl bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200 text-xs font-bold flex items-center gap-2 animate-in fade-in">
               <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-              <span>🎉 Sản phẩm đã được niêm yết thành công lên Sàn Nông Trợ Xanh! Đang chuyển hướng...</span>
+              <span>{t('mktListingSuccess')}</span>
             </div>
           )}
 
@@ -659,14 +690,14 @@ export const MarketView: React.FC = () => {
             {/* Title */}
             <div className="space-y-1">
               <label className="font-bold text-zinc-700 dark:text-zinc-300">
-                Tên Sản Phẩm / Giống Cây <span className="text-rose-500">*</span>
+                {t('mktFormTitleLabel')} <span className="text-rose-500">*</span>
               </label>
               <input
                 type="text"
                 required
                 value={newTitle}
                 onChange={e => setNewTitle(e.target.value)}
-                placeholder="VD: Cây Hoa Hồng Cổ Hải Phòng 2 Năm Tuổi, Hạt Giống Dưa Leo F1..."
+                placeholder={t('mktFormTitlePh')}
                 className="w-full px-3.5 py-2.5 rounded-2xl bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>
@@ -675,32 +706,32 @@ export const MarketView: React.FC = () => {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <label className="font-bold text-zinc-700 dark:text-zinc-300">
-                  Danh Mục <span className="text-rose-500">*</span>
+                  {t('mktFormCategoryLabel')} <span className="text-rose-500">*</span>
                 </label>
                 <select
                   value={newCategory}
                   onChange={e => setNewCategory(e.target.value as any)}
                   className="w-full px-3.5 py-2.5 rounded-2xl bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100 focus:outline-none"
                 >
-                  <option value="plant">Cây Cảnh & Bonsai</option>
-                  <option value="seed">Hạt Giống</option>
-                  <option value="fertilizer">Phân Bón Hữu Cơ</option>
-                  <option value="supplies">Đất Trồng & Giá Thể</option>
-                  <option value="tool">Dụng Cụ Làm Vườn</option>
-                  <option value="produce">Nông Sản Sạch</option>
+                  <option value="plant">{t('mktCatOptPlant')}</option>
+                  <option value="seed">{t('mktCatOptSeed')}</option>
+                  <option value="fertilizer">{t('mktCatOptFert')}</option>
+                  <option value="supplies">{t('mktCatOptSupp')}</option>
+                  <option value="tool">{t('mktCatOptTool')}</option>
+                  <option value="produce">{t('mktCatOptProd')}</option>
                 </select>
               </div>
 
               <div className="space-y-1">
                 <label className="font-bold text-zinc-700 dark:text-zinc-300">
-                  Đơn Vị Tính <span className="text-rose-500">*</span>
+                  {t('mktFormUnitLabel')} <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="text"
                   required
                   value={newUnit}
                   onChange={e => setNewUnit(e.target.value)}
-                  placeholder="VD: Chậu, Gói 50 hạt, Bao 5kg, Cây..."
+                  placeholder={t('mktFormUnitPh')}
                   className="w-full px-3.5 py-2.5 rounded-2xl bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100 focus:outline-none"
                 />
               </div>
@@ -710,7 +741,7 @@ export const MarketView: React.FC = () => {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="space-y-1">
                 <label className="font-bold text-zinc-700 dark:text-zinc-300">
-                  Giá Bán (VNĐ) <span className="text-rose-500">*</span>
+                  {t('mktFormPriceLabel')} <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="number"
@@ -725,7 +756,7 @@ export const MarketView: React.FC = () => {
 
               <div className="space-y-1">
                 <label className="font-bold text-zinc-700 dark:text-zinc-300">
-                  Giá Niêm Yết Gốc (VNĐ)
+                  {t('mktFormOrigPriceLabel')}
                 </label>
                 <input
                   type="number"
@@ -733,14 +764,14 @@ export const MarketView: React.FC = () => {
                   step="1000"
                   value={newOriginalPrice}
                   onChange={e => setNewOriginalPrice(parseInt(e.target.value, 10) || 0)}
-                  placeholder="Để tạo thẻ giảm giá"
+                  placeholder={t('mktFormOrigPricePh')}
                   className="w-full px-3.5 py-2.5 rounded-2xl bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100 focus:outline-none"
                 />
               </div>
 
               <div className="space-y-1">
                 <label className="font-bold text-zinc-700 dark:text-zinc-300">
-                  Số Lượng Tồn Kho <span className="text-rose-500">*</span>
+                  {t('mktFormStockLabel')} <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="number"
@@ -756,7 +787,7 @@ export const MarketView: React.FC = () => {
             {/* Seller Info */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="space-y-1">
-                <label className="font-bold text-zinc-700 dark:text-zinc-300">Tên Nhà Vườn / Người Bán</label>
+                <label className="font-bold text-zinc-700 dark:text-zinc-300">{t('mktFormSellerLabel')}</label>
                 <input
                   type="text"
                   required
@@ -766,7 +797,7 @@ export const MarketView: React.FC = () => {
                 />
               </div>
               <div className="space-y-1">
-                <label className="font-bold text-zinc-700 dark:text-zinc-300">Hotline / Điện Thoại</label>
+                <label className="font-bold text-zinc-700 dark:text-zinc-300">{t('mktFormPhoneLabel')}</label>
                 <input
                   type="text"
                   required
@@ -776,13 +807,13 @@ export const MarketView: React.FC = () => {
                 />
               </div>
               <div className="space-y-1">
-                <label className="font-bold text-zinc-700 dark:text-zinc-300">Khu Vực / Tỉnh Thành</label>
+                <label className="font-bold text-zinc-700 dark:text-zinc-300">{t('mktFormLocationLabel')}</label>
                 <input
                   type="text"
                   required
                   value={newLocation}
                   onChange={e => setNewLocation(e.target.value)}
-                  placeholder="VD: Củ Chi, TP.HCM hoặc Đà Lạt..."
+                  placeholder={t('mktFormLocationPh')}
                   className="w-full px-3.5 py-2.5 rounded-2xl bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100 focus:outline-none"
                 />
               </div>
@@ -790,25 +821,25 @@ export const MarketView: React.FC = () => {
 
             {/* Image Presets Selector */}
             <div className="space-y-1">
-              <label className="font-bold text-zinc-700 dark:text-zinc-300">Hình Ảnh Sản Phẩm</label>
+              <label className="font-bold text-zinc-700 dark:text-zinc-300">{t('mktFormImgLabel')}</label>
               <div className="flex items-center gap-2">
                 <input
                   type="text"
                   value={newImageUrl}
                   onChange={e => setNewImageUrl(e.target.value)}
-                  placeholder="Nhập liên kết ảnh hoặc chọn mẫu bên dưới"
+                  placeholder={t('mktFormImgPh')}
                   className="flex-1 px-3.5 py-2.5 rounded-2xl bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100 text-xs focus:outline-none"
                 />
               </div>
               {/* Presets */}
               <div className="flex gap-2 pt-1 overflow-x-auto no-scrollbar">
                 {[
-                  { label: 'Cà Chua', url: 'https://images.unsplash.com/photo-1592841200221-a6898f307baa?auto=format&fit=crop&w=600&q=80' },
-                  { label: 'Trầu Bà', url: 'https://images.unsplash.com/photo-1614594975525-e45190c55d0b?auto=format&fit=crop&w=600&q=80' },
-                  { label: 'Hoa Hồng', url: 'https://images.unsplash.com/photo-1518895949257-7621c3c786d7?auto=format&fit=crop&w=600&q=80' },
-                  { label: 'Dưa Lưới', url: 'https://images.unsplash.com/photo-1571771894821-ce9b6c11b08e?auto=format&fit=crop&w=600&q=80' },
-                  { label: 'Phân Trùn', url: 'https://images.unsplash.com/photo-1585320806297-9794b3e4eeae?auto=format&fit=crop&w=600&q=80' },
-                  { label: 'Bonsai', url: 'https://images.unsplash.com/photo-1512428813834-c702c7702b78?auto=format&fit=crop&w=600&q=80' }
+                  { label: t('mktPresetTomato'), url: 'https://images.unsplash.com/photo-1592841200221-a6898f307baa?auto=format&fit=crop&w=600&q=80' },
+                  { label: t('mktPresetPothos'), url: 'https://images.unsplash.com/photo-1614594975525-e45190c55d0b?auto=format&fit=crop&w=600&q=80' },
+                  { label: t('mktPresetRose'), url: 'https://images.unsplash.com/photo-1518895949257-7621c3c786d7?auto=format&fit=crop&w=600&q=80' },
+                  { label: t('mktPresetMelon'), url: 'https://images.unsplash.com/photo-1571771894821-ce9b6c11b08e?auto=format&fit=crop&w=600&q=80' },
+                  { label: t('mktPresetVermicompost'), url: 'https://images.unsplash.com/photo-1585320806297-9794b3e4eeae?auto=format&fit=crop&w=600&q=80' },
+                  { label: t('mktPresetBonsai'), url: 'https://images.unsplash.com/photo-1512428813834-c702c7702b78?auto=format&fit=crop&w=600&q=80' }
                 ].map((preset, idx) => (
                   <button
                     key={idx}
@@ -825,14 +856,14 @@ export const MarketView: React.FC = () => {
             {/* Description */}
             <div className="space-y-1">
               <label className="font-bold text-zinc-700 dark:text-zinc-300">
-                Mô Tả Chi Tiết & Hướng Dẫn Chăm Sóc <span className="text-rose-500">*</span>
+                {t('mktFormDescLabel')} <span className="text-rose-500">*</span>
               </label>
               <textarea
                 rows={3}
                 required
                 value={newDescription}
                 onChange={e => setNewDescription(e.target.value)}
-                placeholder="Ghi rõ tình trạng cây/hạt, tỷ lệ nảy mầm, quy cách đóng thùng, hướng dẫn tưới nước sau khi nhận..."
+                placeholder={t('mktFormDescPh')}
                 className="w-full px-3.5 py-2.5 rounded-2xl bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100 focus:outline-none"
               />
             </div>
@@ -847,7 +878,7 @@ export const MarketView: React.FC = () => {
                 className="w-4 h-4 text-emerald-600 rounded cursor-pointer"
               />
               <label htmlFor="organicSwitch" className="font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
-                Sản phẩm đạt chuẩn hữu cơ sinh học / VietGAP (Gắn nhãn xanh)
+                {t('mktFormOrganicCheck')}
               </label>
             </div>
 
@@ -857,7 +888,7 @@ export const MarketView: React.FC = () => {
                 type="submit"
                 className="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm shadow-lg shadow-emerald-600/30 transition-all cursor-pointer"
               >
-                Đăng Bán Lên Sàn Nông Trợ Xanh
+                {t('mktFormSubmit')}
               </button>
             </div>
           </form>
@@ -869,24 +900,34 @@ export const MarketView: React.FC = () => {
       {/* ============================================================== */}
       {activeMarketTab === 'orders' && (
         <div className="space-y-4 max-w-4xl mx-auto">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-lg sm:text-xl font-black text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
               <Package className="w-5 h-5 text-emerald-600" />
-              <span>Đơn Mua Của Bạn ({marketOrders.length})</span>
+              <span>{t('mktOrdersTitle', { count: marketOrders.length })}</span>
             </h3>
-            <span className="text-xs text-zinc-500">Được bảo vệ bởi Escrow 48h</span>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => toggleRevealPii(t('secVaultPiiToggleLabel'))}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800 cursor-pointer"
+              >
+                {piiRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                <span>{piiRevealed ? t('secMarketPiiHideAction') : t('secMarketPiiRevealAction')}</span>
+              </button>
+              <span className="text-xs text-zinc-500">Escrow 48h · AES-256-GCM</span>
+            </div>
           </div>
 
           {marketOrders.length === 0 ? (
             <div className="p-12 text-center rounded-3xl bg-white dark:bg-zinc-900 border border-dashed border-zinc-300 dark:border-zinc-800 space-y-3">
               <Package className="w-12 h-12 mx-auto text-zinc-400" />
-              <h4 className="font-bold text-sm text-zinc-800 dark:text-zinc-200">Bạn chưa có đơn đặt hàng nào</h4>
-              <p className="text-xs text-zinc-500">Hãy ghé Sàn Mua Sắm để chọn các giống cây và vật tư chất lượng.</p>
+              <h4 className="font-bold text-sm text-zinc-800 dark:text-zinc-200">{t('mktOrdersEmptyTitle')}</h4>
+              <p className="text-xs text-zinc-500">{t('mktOrdersEmptyDesc')}</p>
               <button
                 onClick={() => setActiveMarketTab('browse')}
                 className="px-4 py-2 bg-emerald-600 text-white font-bold text-xs rounded-xl"
               >
-                Mua Sắm Ngay
+                {t('mktShopNowBtn')}
               </button>
             </div>
           ) : (
@@ -924,10 +965,10 @@ export const MarketView: React.FC = () => {
                           }`}
                         >
                           {order.orderStatus === 'delivered'
-                            ? 'Đã Giao Thành Công'
+                            ? t('mktOrderDelivered')
                             : order.orderStatus === 'shipping'
-                            ? 'Đang Vận Chuyển'
-                            : 'Đang Chuẩn Bị Hàng'}
+                            ? t('mktOrderShipping')
+                            : t('mktOrderPreparing')}
                         </span>
                       </div>
                     </div>
@@ -936,24 +977,24 @@ export const MarketView: React.FC = () => {
                     <div className="grid grid-cols-4 gap-1 text-center text-[10px] sm:text-xs font-bold pt-1 pb-2">
                       <div className="space-y-1">
                         <div className="h-1.5 rounded-full bg-emerald-500" />
-                        <span className="text-emerald-700 dark:text-emerald-400">1. Đã Đặt</span>
+                        <span className="text-emerald-700 dark:text-emerald-400">{t('mktStepPlaced')}</span>
                       </div>
                       <div className="space-y-1">
                         <div className={`h-1.5 rounded-full ${['packing', 'shipping', 'delivered'].includes(order.orderStatus) ? 'bg-emerald-500' : 'bg-zinc-200 dark:bg-zinc-700'}`} />
                         <span className={['packing', 'shipping', 'delivered'].includes(order.orderStatus) ? 'text-emerald-700 dark:text-emerald-400' : 'text-zinc-400'}>
-                          2. Đóng Gói
+                          {t('mktStepPacked')}
                         </span>
                       </div>
                       <div className="space-y-1">
                         <div className={`h-1.5 rounded-full ${['shipping', 'delivered'].includes(order.orderStatus) ? 'bg-emerald-500' : 'bg-zinc-200 dark:bg-zinc-700'}`} />
                         <span className={['shipping', 'delivered'].includes(order.orderStatus) ? 'text-emerald-700 dark:text-emerald-400' : 'text-zinc-400'}>
-                          3. Đang Giao
+                          {t('mktStepShipped')}
                         </span>
                       </div>
                       <div className="space-y-1">
                         <div className={`h-1.5 rounded-full ${order.orderStatus === 'delivered' ? 'bg-emerald-500' : 'bg-zinc-200 dark:bg-zinc-700'}`} />
                         <span className={order.orderStatus === 'delivered' ? 'text-emerald-700 dark:text-emerald-400' : 'text-zinc-400'}>
-                          4. Hoàn Tất
+                          {t('mktStepDone')}
                         </span>
                       </div>
                     </div>
@@ -973,12 +1014,12 @@ export const MarketView: React.FC = () => {
                                 {line.item.title}
                               </strong>
                               <span className="text-zinc-500 text-[11px]">
-                                {line.selectedPrice.toLocaleString('vi-VN')} đ × {line.quantity}
+                                {line.selectedPrice.toLocaleString(localeTag)} {t('svcCurrencySymbol')} × {line.quantity}
                               </span>
                             </div>
                           </div>
                           <span className="font-bold text-zinc-900 dark:text-zinc-100 shrink-0">
-                            {(line.selectedPrice * line.quantity).toLocaleString('vi-VN')} đ
+                            {(line.selectedPrice * line.quantity).toLocaleString(localeTag)} {t('svcCurrencySymbol')}
                           </span>
                         </div>
                       ))}
@@ -987,7 +1028,7 @@ export const MarketView: React.FC = () => {
                     {/* Shipping & Payment Summary */}
                     <div className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-zinc-800/60 text-xs flex flex-wrap items-center justify-between gap-3 border border-zinc-100 dark:border-zinc-800">
                       <div className="space-y-0.5">
-                        <span className="text-zinc-500">Đơn vị vận chuyển:</span>
+                        <span className="text-zinc-500">{t('mktCarrierLabel')}</span>
                         <div className="font-bold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5">
                           <span>{carrier.icon}</span>
                           <span>{carrier.name}</span>
@@ -996,17 +1037,34 @@ export const MarketView: React.FC = () => {
                       </div>
 
                       <div className="space-y-0.5 text-right">
-                        <span className="text-zinc-500">Tổng thanh toán:</span>
-                        <div className="text-base font-black text-rose-600 dark:text-rose-400">
-                          {order.totalAmount.toLocaleString('vi-VN')} đ
+                        <span className="text-zinc-500">{t('mktTotalPaymentLabel')}</span>
+                        <div className="text-base font-black text-rose-600 dark:text-rose-400 tabular-nums">
+                          {order.totalAmount.toLocaleString(localeTag)} {t('svcCurrencySymbol')}
                         </div>
                       </div>
+                    </div>
+
+                    {/* Masked Recipient Contact Info */}
+                    <div className="px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-800/40 border border-zinc-100 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-600 dark:text-zinc-300">
+                      <span className="flex items-center gap-1.5">
+                        <Lock className="w-3 h-3 text-emerald-600 shrink-0" />
+                        <span>
+                          {piiRevealed ? order.buyerName : maskName(order.buyerName)} ·{' '}
+                          <span className="font-mono tabular-nums">
+                            {piiRevealed ? order.buyerPhone : maskPhone(order.buyerPhone)}
+                          </span>{' '}
+                          · {piiRevealed ? order.buyerAddress : maskAddress(order.buyerAddress)}
+                        </span>
+                      </span>
+                      {!piiRevealed && (
+                        <span className="text-zinc-400">{t('secMarketPiiMaskedBanner')}</span>
+                      )}
                     </div>
 
                     {/* Order Action Buttons */}
                     <div className="pt-2 flex items-center justify-between text-xs">
                       <span className="text-zinc-500 text-[11px]">
-                        Thanh toán: <strong className="uppercase">{order.paymentMethod}</strong> ({order.paymentStatus === 'escrow_holding' ? 'Tạm giữ an toàn' : 'Đã thanh toán'})
+                        {t('mktPaymentLabel')} <strong className="uppercase">{order.paymentMethod}</strong> ({order.paymentStatus === 'escrow_holding' ? t('mktEscrowHolding') : t('mktPaidLabel')})
                       </span>
 
                       <div className="flex items-center gap-2">
@@ -1015,7 +1073,7 @@ export const MarketView: React.FC = () => {
                             onClick={() => updateOrderStatus(order.id, 'delivered')}
                             className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs cursor-pointer transition-colors"
                           >
-                            Đã Nhận Hàng Khỏe Mạnh
+                            {t('mktMarkDelivered')}
                           </button>
                         )}
 
@@ -1026,7 +1084,7 @@ export const MarketView: React.FC = () => {
                           }}
                           className="px-3.5 py-1.5 bg-amber-400 hover:bg-amber-300 text-amber-950 font-bold rounded-xl text-xs cursor-pointer transition-colors"
                         >
-                          Đánh Giá Người Bán ⭐
+                          {t('mktRateSeller')}
                         </button>
                       </div>
                     </div>
@@ -1066,12 +1124,12 @@ export const MarketView: React.FC = () => {
                   <div className="flex items-center gap-1.5 text-xs text-amber-300 font-bold">
                     <Star className="w-4 h-4 fill-amber-300" />
                     <span>{selectedProduct.rating}</span>
-                    <span className="text-white/80">({selectedProduct.reviewsCount} đánh giá từ khách mua)</span>
+                    <span className="text-white/80">{t('mktReviewsCountShort', { count: selectedProduct.reviewsCount })}</span>
                   </div>
                 </div>
 
                 <div className="bg-rose-600 px-3 py-1.5 rounded-2xl text-white font-black text-sm sm:text-base shadow-md">
-                  {selectedProduct.price.toLocaleString('vi-VN')} đ / {selectedProduct.unit}
+                  {selectedProduct.price.toLocaleString(localeTag)} {t('svcCurrencySymbol')} / {selectedProduct.unit}
                 </div>
               </div>
             </div>
@@ -1105,10 +1163,10 @@ export const MarketView: React.FC = () => {
                       </div>
                       <div className="flex items-center gap-2 text-[11px] text-zinc-500">
                         <span className="text-emerald-700 dark:text-emerald-400 font-bold">
-                          {selectedProduct.sellerBadge || 'Nhà Vườn Uy Tín'}
+                          {selectedProduct.sellerBadge || t('mktBadgeTrustedSeller')}
                         </span>
                         <span>•</span>
-                        <span>Phản hồi: {selectedProduct.sellerResponseRate || 99}%</span>
+                        <span>{t('mktResponseRate', { rate: selectedProduct.sellerResponseRate || 99 })}</span>
                       </div>
                     </div>
                   </div>
@@ -1117,7 +1175,7 @@ export const MarketView: React.FC = () => {
                     <a
                       href={`tel:${selectedProduct.sellerPhone}`}
                       className="p-2 rounded-xl bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-200 transition-colors"
-                      title="Gọi điện trực tiếp cho người bán"
+                      title={t('mktCallSellerTitle')}
                     >
                       <Phone className="w-4 h-4" />
                     </a>
@@ -1126,7 +1184,7 @@ export const MarketView: React.FC = () => {
                       target="_blank"
                       rel="noopener noreferrer"
                       className="p-2 rounded-xl bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-200 hover:bg-blue-200 transition-colors"
-                      title="Nhắn tin Zalo nhà vườn"
+                      title={t('mktZaloSellerTitle')}
                     >
                       <MessageCircle className="w-4 h-4" />
                     </a>
@@ -1135,19 +1193,19 @@ export const MarketView: React.FC = () => {
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 border-t border-zinc-200/60 dark:border-zinc-700/60 text-[11px]">
                   <div>
-                    <span className="text-zinc-400 block text-[10px]">Địa điểm</span>
+                    <span className="text-zinc-400 block text-[10px]">{t('mktDetailLocation')}</span>
                     <strong className="text-zinc-700 dark:text-zinc-300">{selectedProduct.location}</strong>
                   </div>
                   <div>
-                    <span className="text-zinc-400 block text-[10px]">Đánh giá shop</span>
+                    <span className="text-zinc-400 block text-[10px]">{t('mktDetailRating')}</span>
                     <strong className="text-amber-500 font-bold">{selectedProduct.rating} ⭐ ({selectedProduct.reviewsCount})</strong>
                   </div>
                   <div>
-                    <span className="text-zinc-400 block text-[10px]">Kho còn</span>
+                    <span className="text-zinc-400 block text-[10px]">{t('mktDetailStock')}</span>
                     <strong className="text-zinc-700 dark:text-zinc-300">{selectedProduct.stock} {selectedProduct.unit}</strong>
                   </div>
                   <div>
-                    <span className="text-zinc-400 block text-[10px]">Bảo hiểm</span>
+                    <span className="text-zinc-400 block text-[10px]">{t('mktDetailInsurance')}</span>
                     <strong className="text-emerald-600 font-bold">Escrow 48h</strong>
                   </div>
                 </div>
@@ -1157,7 +1215,7 @@ export const MarketView: React.FC = () => {
               {selectedProduct.specifications && (
                 <div className="space-y-2">
                   <h4 className="font-extrabold text-zinc-900 dark:text-zinc-100">
-                    📋 Thông Số Kỹ Thuật & Giống
+                    {t('mktSpecsTitle')}
                   </h4>
                   <div className="grid grid-cols-2 gap-2 text-xs">
                     {Object.entries(selectedProduct.specifications).map(([key, value]) => (
@@ -1176,16 +1234,16 @@ export const MarketView: React.FC = () => {
                   <div>
                     <h4 className="font-extrabold text-zinc-900 dark:text-zinc-100 flex items-center gap-1.5">
                       <Star className="w-4 h-4 fill-amber-400 text-amber-400" />
-                      <span>Đánh Giá Từ Khách Mua Hàng ({selectedProduct.reviews?.length || 0})</span>
+                      <span>{t('mktCustomerReviewsTitle', { count: selectedProduct.reviews?.length || 0 })}</span>
                     </h4>
-                    <span className="text-xs text-zinc-500">100% hình ảnh và trải nghiệm thật</span>
+                    <span className="text-xs text-zinc-500">{t('mktReviewsRealSubtitle')}</span>
                   </div>
 
                   <button
                     onClick={() => setShowReviewForm(!showReviewForm)}
                     className="px-3 py-1.5 bg-amber-400 hover:bg-amber-300 text-amber-950 font-bold rounded-xl text-xs cursor-pointer transition-colors"
                   >
-                    {showReviewForm ? 'Đóng Form' : 'Viết Đánh Giá ⭐'}
+                    {showReviewForm ? t('mktCloseReviewForm') : t('mktWriteReviewBtn')}
                   </button>
                 </div>
 
@@ -1194,7 +1252,7 @@ export const MarketView: React.FC = () => {
                   <form onSubmit={handleAddReview} className="p-4 rounded-2xl bg-amber-50/60 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/40 space-y-3">
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-xs text-amber-950 dark:text-amber-200">
-                        Đánh giá của bạn:
+                        {t('mktYourRatingLabel')}
                       </span>
                       <div className="flex gap-1">
                         {[1, 2, 3, 4, 5].map(star => (
@@ -1214,7 +1272,7 @@ export const MarketView: React.FC = () => {
                       type="text"
                       value={reviewAuthor}
                       onChange={e => setReviewAuthor(e.target.value)}
-                      placeholder="Tên của bạn (VD: Anh Tuấn - Nhà vườn ban công)"
+                      placeholder={t('mktReviewAuthorPh')}
                       className="w-full px-3 py-2 rounded-xl bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none"
                     />
 
@@ -1223,7 +1281,7 @@ export const MarketView: React.FC = () => {
                       required
                       value={reviewContent}
                       onChange={e => setReviewContent(e.target.value)}
-                      placeholder="Chia sẻ về chất lượng cây giống/hạt giống, cách đóng gói và độ uy tín của người bán..."
+                      placeholder={t('mktReviewContentPh')}
                       className="w-full px-3 py-2 rounded-xl bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none"
                     />
 
@@ -1231,7 +1289,7 @@ export const MarketView: React.FC = () => {
                       type="submit"
                       className="px-4 py-2 bg-emerald-600 text-white font-bold text-xs rounded-xl hover:bg-emerald-700 cursor-pointer"
                     >
-                      Gửi Đánh Giá Người Bán
+                      {t('mktSubmitReviewBtn')}
                     </button>
                   </form>
                 )}
@@ -1248,7 +1306,7 @@ export const MarketView: React.FC = () => {
                           <div className="flex items-center gap-2">
                             <strong className="text-zinc-900 dark:text-zinc-100 font-bold">{rev.authorName}</strong>
                             <span className="text-[10px] text-emerald-600 font-bold px-1.5 py-0.2 rounded bg-emerald-100 dark:bg-emerald-950">
-                              Đã mua hàng
+                              {t('mktVerifiedPurchaseBadge')}
                             </span>
                           </div>
                           <span className="text-[10px] text-zinc-400">{rev.date}</span>
@@ -1269,13 +1327,13 @@ export const MarketView: React.FC = () => {
 
                         {rev.sellerReply && (
                           <div className="p-2 rounded-xl bg-white dark:bg-zinc-900 text-[11px] text-emerald-800 dark:text-emerald-300 border border-zinc-200/60 dark:border-zinc-700">
-                            <strong>Phản hồi từ người bán:</strong> {rev.sellerReply}
+                            <strong>{t('mktSellerReplyPrefix')}</strong> {rev.sellerReply}
                           </div>
                         )}
                       </div>
                     ))
                   ) : (
-                    <p className="text-zinc-400 text-xs italic">Chưa có đánh giá nào cho sản phẩm này. Hãy là người đầu tiên để lại nhận xét!</p>
+                    <p className="text-zinc-400 text-xs italic">{t('mktNoReviewsYet')}</p>
                   )}
                 </div>
               </div>
@@ -1284,7 +1342,7 @@ export const MarketView: React.FC = () => {
             {/* Modal Footer (Add to Cart / Buy Now) */}
             <div className="p-4 bg-zinc-50 dark:bg-zinc-800/50 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2">
-                <span className="text-xs text-zinc-500 font-semibold">Số lượng:</span>
+                <span className="text-xs text-zinc-500 font-semibold">{t('mktQuantityLabel')}</span>
                 <div className="flex items-center border border-zinc-300 dark:border-zinc-700 rounded-xl overflow-hidden bg-white dark:bg-zinc-800">
                   <button
                     onClick={() => setItemDetailQty(Math.max(1, itemDetailQty - 1))}
@@ -1312,7 +1370,7 @@ export const MarketView: React.FC = () => {
                   }}
                   className="px-4 py-2.5 rounded-2xl bg-zinc-200 dark:bg-zinc-700 text-zinc-800 dark:text-zinc-100 hover:bg-zinc-300 text-xs font-bold cursor-pointer transition-colors"
                 >
-                  Thêm Vào Giỏ
+                  {t('mktAddToCart')}
                 </button>
 
                 <button
@@ -1323,7 +1381,7 @@ export const MarketView: React.FC = () => {
                   }}
                   className="px-5 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-md shadow-emerald-600/30 cursor-pointer transition-colors"
                 >
-                  Mua Ngay Với Escrow
+                  {t('mktBuyNowEscrow')}
                 </button>
               </div>
             </div>
@@ -1341,7 +1399,7 @@ export const MarketView: React.FC = () => {
               <div className="flex items-center gap-2">
                 <ShoppingCart className="w-5 h-5 text-emerald-600" />
                 <h3 className="font-black text-base text-zinc-900 dark:text-zinc-100">
-                  Giỏ Hàng Của Bạn ({cart.reduce((s, c) => s + c.quantity, 0)})
+                  {t('mktCartModalTitle', { count: cart.reduce((s, c) => s + c.quantity, 0) })}
                 </h3>
               </div>
               <button
@@ -1357,7 +1415,7 @@ export const MarketView: React.FC = () => {
               {cart.length === 0 ? (
                 <div className="text-center py-8 space-y-2">
                   <ShoppingCart className="w-12 h-12 mx-auto text-zinc-300 dark:text-zinc-600" />
-                  <p className="text-xs text-zinc-500">Giỏ hàng của bạn đang trống.</p>
+                  <p className="text-xs text-zinc-500">{t('mktCartEmpty')}</p>
                 </div>
               ) : (
                 cart.map(c => (
@@ -1376,7 +1434,7 @@ export const MarketView: React.FC = () => {
                           {c.item.title}
                         </strong>
                         <span className="text-xs font-black text-rose-600 dark:text-rose-400 block">
-                          {c.item.price.toLocaleString('vi-VN')} đ
+                          {c.item.price.toLocaleString(localeTag)} {t('svcCurrencySymbol')}
                         </span>
                       </div>
                     </div>
@@ -1401,7 +1459,7 @@ export const MarketView: React.FC = () => {
                       <button
                         onClick={() => removeFromCart(c.item.id)}
                         className="text-zinc-400 hover:text-rose-500 p-1 cursor-pointer"
-                        title="Xóa khỏi giỏ"
+                        title={t('mktRemoveFromCartTitle')}
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -1415,9 +1473,9 @@ export const MarketView: React.FC = () => {
             {cart.length > 0 && (
               <div className="p-4 bg-zinc-50 dark:bg-zinc-800/60 border-t border-zinc-100 dark:border-zinc-800 space-y-3">
                 <div className="flex items-center justify-between text-xs sm:text-sm">
-                  <span className="text-zinc-500 font-semibold">Tạm tính hàng hóa:</span>
+                  <span className="text-zinc-500 font-semibold">{t('mktSubtotalLabel')}</span>
                   <strong className="text-base font-black text-zinc-900 dark:text-zinc-100">
-                    {cartSubtotal.toLocaleString('vi-VN')} đ
+                    {cartSubtotal.toLocaleString(localeTag)} {t('svcCurrencySymbol')}
                   </strong>
                 </div>
 
@@ -1426,7 +1484,7 @@ export const MarketView: React.FC = () => {
                     onClick={() => clearCart()}
                     className="py-2.5 px-3 rounded-2xl bg-zinc-200 dark:bg-zinc-700 text-zinc-700 dark:text-zinc-200 font-bold text-xs hover:bg-zinc-300 cursor-pointer"
                   >
-                    Xóa Hết
+                    {t('mktClearCartBtn')}
                   </button>
 
                   <button
@@ -1436,7 +1494,7 @@ export const MarketView: React.FC = () => {
                     }}
                     className="flex-1 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-md shadow-emerald-600/30 flex items-center justify-center gap-1.5 cursor-pointer"
                   >
-                    <span>Tiến Hành Đặt Hàng</span>
+                    <span>{t('mktProceedCheckout')}</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 </div>
@@ -1457,7 +1515,7 @@ export const MarketView: React.FC = () => {
               <div className="flex items-center gap-2">
                 <ShieldCheck className="w-5 h-5 text-amber-300" />
                 <h3 className="font-black text-base text-white">
-                  Thanh Toán An Toàn & Đặt Hàng Escrow
+                  {t('mktCheckoutTitle')}
                 </h3>
               </div>
               <button
@@ -1473,7 +1531,7 @@ export const MarketView: React.FC = () => {
               <div className="space-y-3">
                 <h4 className="font-extrabold text-zinc-900 dark:text-zinc-100 flex items-center gap-1.5">
                   <MapPin className="w-4 h-4 text-emerald-600" />
-                  <span>1. Thông Tin Nhận Hàng</span>
+                  <span>{t('mktStep1Info')}</span>
                 </h4>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -1482,7 +1540,7 @@ export const MarketView: React.FC = () => {
                     required
                     value={buyerName}
                     onChange={e => setBuyerName(e.target.value)}
-                    placeholder="Họ và tên người nhận"
+                    placeholder={t('mktBuyerNamePh')}
                     className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs focus:outline-none"
                   />
                   <input
@@ -1490,7 +1548,7 @@ export const MarketView: React.FC = () => {
                     required
                     value={buyerPhone}
                     onChange={e => setBuyerPhone(e.target.value)}
-                    placeholder="Số điện thoại nhận hàng"
+                    placeholder={t('mktBuyerPhonePh')}
                     className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs focus:outline-none"
                   />
                 </div>
@@ -1500,7 +1558,7 @@ export const MarketView: React.FC = () => {
                   required
                   value={buyerAddress}
                   onChange={e => setBuyerAddress(e.target.value)}
-                  placeholder="Địa chỉ nhận hàng chi tiết (Số nhà, ngõ/đường, Phường/Xã, Quận/Huyện)"
+                  placeholder={t('mktBuyerAddressPh')}
                   className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs focus:outline-none"
                 />
 
@@ -1508,7 +1566,7 @@ export const MarketView: React.FC = () => {
                   type="text"
                   value={buyerNotes}
                   onChange={e => setBuyerNotes(e.target.value)}
-                  placeholder="Ghi chú thêm cho người bán hoặc bưu tá (tùy chọn)"
+                  placeholder={t('mktBuyerNotesPh')}
                   className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs focus:outline-none"
                 />
               </div>
@@ -1517,7 +1575,7 @@ export const MarketView: React.FC = () => {
               <div className="space-y-2 pt-2 border-t border-zinc-100 dark:border-zinc-800">
                 <h4 className="font-extrabold text-zinc-900 dark:text-zinc-100 flex items-center gap-1.5">
                   <Truck className="w-4 h-4 text-emerald-600" />
-                  <span>2. Chọn Phương Thức Vận Chuyển Cây Sống</span>
+                  <span>{t('mktStep2Shipping')}</span>
                 </h4>
 
                 <div className="space-y-2">
@@ -1550,7 +1608,7 @@ export const MarketView: React.FC = () => {
 
                       <div className="text-right">
                         <span className="font-black text-xs text-rose-600 dark:text-rose-400">
-                          {c.fee === 0 ? 'Miễn phí' : `${c.fee.toLocaleString('vi-VN')} đ`}
+                          {c.fee === 0 ? t('mktFreeLabel') : `${c.fee.toLocaleString(localeTag)} ${t('svcCurrencySymbol')}`}
                         </span>
                         <span className="block text-[10px] text-zinc-400">{c.estimateDays}</span>
                       </div>
@@ -1563,33 +1621,33 @@ export const MarketView: React.FC = () => {
               <div className="space-y-2 pt-2 border-t border-zinc-100 dark:border-zinc-800">
                 <h4 className="font-extrabold text-zinc-900 dark:text-zinc-100 flex items-center gap-1.5">
                   <CreditCard className="w-4 h-4 text-emerald-600" />
-                  <span>3. Phương Thức Thanh Toán An Toàn (Escrow 48h)</span>
+                  <span>{t('mktStep3Payment')}</span>
                 </h4>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {[
                     {
                       id: 'cod' as const,
-                      title: 'COD (Thanh toán khi nhận hàng)',
-                      desc: 'Kiểm tra cây tươi xanh trước khi trả tiền',
+                      title: t('mktPayCodTitle'),
+                      desc: t('mktPayCodDesc'),
                       icon: <DollarSign className="w-4 h-4 text-emerald-600" />
                     },
                     {
                       id: 'vietqr' as const,
-                      title: 'Chuyển Khoản VietQR Napas 24/7',
-                      desc: 'Mã QR tự động, tiền giữ tại tài khoản Escrow',
+                      title: t('mktPayVietqrTitle'),
+                      desc: t('mktPayVietqrDesc'),
                       icon: <QrCode className="w-4 h-4 text-blue-600" />
                     },
                     {
                       id: 'momo' as const,
-                      title: 'Ví Điện Tử MoMo',
-                      desc: 'Bảo chứng giao dịch sinh học an toàn',
+                      title: t('mktPayMomoTitle'),
+                      desc: t('mktPayMomoDesc'),
                       icon: <Sparkles className="w-4 h-4 text-pink-600" />
                     },
                     {
                       id: 'vnpay' as const,
-                      title: 'Cổng VNPay-QR',
-                      desc: 'Quét thẻ ATM nội địa / Visa / Master',
+                      title: t('mktPayVnpayTitle'),
+                      desc: t('mktPayVnpayDesc'),
                       icon: <CreditCard className="w-4 h-4 text-indigo-600" />
                     }
                   ].map(pay => (
@@ -1624,7 +1682,7 @@ export const MarketView: React.FC = () => {
                 {selectedPaymentMethod === 'vietqr' && (
                   <div className="p-3.5 rounded-2xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 space-y-2">
                     <div className="flex items-center justify-between text-xs font-bold text-blue-900 dark:text-blue-200">
-                      <span>Mã Thanh Toán VietQR Tạm Giữ Escrow:</span>
+                      <span>{t('mktVietqrHeader')}</span>
                       <span>Napas 24/7</span>
                     </div>
                     <div className="flex items-center gap-3">
@@ -1632,10 +1690,10 @@ export const MarketView: React.FC = () => {
                         <QrCode className="w-16 h-16 text-blue-900" />
                       </div>
                       <div className="text-[11px] space-y-0.5 text-zinc-600 dark:text-zinc-300">
-                        <p><strong>Ngân hàng:</strong> Vietcombank (Napas 24/7)</p>
-                        <p><strong>Số tài khoản:</strong> 9988386123 (Escrow Nông Trợ Xanh)</p>
-                        <p><strong>Số tiền:</strong> <span className="font-bold text-rose-600">{cartGrandTotal.toLocaleString('vi-VN')} đ</span></p>
-                        <p><strong>Nội dung:</strong> <span className="font-mono bg-white dark:bg-zinc-800 px-1 rounded font-bold">NTX {buyerPhone.slice(-4)} MUA CAY</span></p>
+                        <p><strong>{t('mktBankLabel')}</strong> Vietcombank (Napas 24/7)</p>
+                        <p><strong>{t('mktAccountLabel')}</strong> 9988386123 ({t('mktAccountHolder')})</p>
+                        <p><strong>{t('mktAmountLabel')}</strong> <span className="font-bold text-rose-600">{cartGrandTotal.toLocaleString(localeTag)} {t('svcCurrencySymbol')}</span></p>
+                        <p><strong>{t('mktTransferNoteLabel')}</strong> <span className="font-mono bg-white dark:bg-zinc-800 px-1 rounded font-bold">NTX {(buyerPhone || '0000').slice(-4)} MUA CAY</span></p>
                       </div>
                     </div>
                   </div>
@@ -1647,7 +1705,7 @@ export const MarketView: React.FC = () => {
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-bold text-zinc-700 dark:text-zinc-300 flex items-center gap-1">
                     <Tag className="w-3.5 h-3.5 text-amber-500" />
-                    Mã Giảm Giá Nông Nghiệp:
+                    {t('mktVoucherTitle')}
                   </span>
                   <div className="flex gap-1 text-[10px]">
                     <button
@@ -1673,7 +1731,7 @@ export const MarketView: React.FC = () => {
                     type="text"
                     value={voucherCodeInput}
                     onChange={e => setVoucherCodeInput(e.target.value)}
-                    placeholder="Nhập mã VUONXANH10 hoặc FREESHIP"
+                    placeholder={t('mktVoucherPh')}
                     className="flex-1 px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs uppercase font-bold focus:outline-none"
                   />
                   <button
@@ -1681,7 +1739,7 @@ export const MarketView: React.FC = () => {
                     onClick={handleApplyVoucher}
                     className="px-4 py-2 bg-zinc-800 dark:bg-zinc-700 hover:bg-zinc-900 text-white font-bold text-xs rounded-xl cursor-pointer"
                   >
-                    Áp Dụng
+                    {t('mktApplyBtn')}
                   </button>
                 </div>
 
@@ -1689,7 +1747,12 @@ export const MarketView: React.FC = () => {
                 {appliedVoucher && (
                   <p className="text-[11px] text-emerald-600 font-bold flex items-center gap-1">
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    Đã áp dụng mã {appliedVoucher.code} ({appliedVoucher.freeShip ? 'Miễn phí giao hàng' : `Giảm ${appliedVoucher.discountPercent}%`})
+                    {t('mktVoucherApplied', {
+                      code: appliedVoucher.code,
+                      detail: appliedVoucher.freeShip
+                        ? t('mktVoucherFreeShip')
+                        : t('mktVoucherPercent', { pct: appliedVoucher.discountPercent }),
+                    })}
                   </p>
                 )}
               </div>
@@ -1697,23 +1760,23 @@ export const MarketView: React.FC = () => {
               {/* Price Breakdown */}
               <div className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-zinc-800/80 space-y-1.5 text-xs border border-zinc-100 dark:border-zinc-700/60">
                 <div className="flex justify-between text-zinc-600 dark:text-zinc-400">
-                  <span>Tiền hàng ({cart.length} món):</span>
-                  <span>{cartSubtotal.toLocaleString('vi-VN')} đ</span>
+                  <span>{t('mktItemsCountLabel', { count: cart.length })}</span>
+                  <span>{cartSubtotal.toLocaleString(localeTag)} {t('svcCurrencySymbol')}</span>
                 </div>
                 <div className="flex justify-between text-zinc-600 dark:text-zinc-400">
-                  <span>Phí vận chuyển ({selectedCarrierInfo.name.split('(')[0]}):</span>
-                  <span>{baseShippingFee === 0 ? 'Miễn phí' : `${baseShippingFee.toLocaleString('vi-VN')} đ`}</span>
+                  <span>{t('mktShippingFeeLabel', { carrier: selectedCarrierInfo.name.split('(')[0] })}</span>
+                  <span>{baseShippingFee === 0 ? t('mktFreeLabel') : `${baseShippingFee.toLocaleString(localeTag)} ${t('svcCurrencySymbol')}`}</span>
                 </div>
                 {voucherDiscount > 0 && (
                   <div className="flex justify-between text-emerald-600 font-bold">
-                    <span>Giảm giá voucher:</span>
-                    <span>-{voucherDiscount.toLocaleString('vi-VN')} đ</span>
+                    <span>{t('mktVoucherDiscountLabel')}</span>
+                    <span>-{voucherDiscount.toLocaleString(localeTag)} {t('svcCurrencySymbol')}</span>
                   </div>
                 )}
                 <div className="pt-2 border-t border-zinc-200 dark:border-zinc-700 flex justify-between text-sm font-black text-zinc-900 dark:text-zinc-100">
-                  <span>Tổng thanh toán:</span>
+                  <span>{t('mktTotalPaymentLabel')}</span>
                   <span className="text-base text-rose-600 dark:text-rose-400">
-                    {cartGrandTotal.toLocaleString('vi-VN')} đ
+                    {cartGrandTotal.toLocaleString(localeTag)} {t('svcCurrencySymbol')}
                   </span>
                 </div>
               </div>
@@ -1721,9 +1784,14 @@ export const MarketView: React.FC = () => {
               {/* Escrow Guarantee Statement */}
               <div className="p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 text-[11px] text-emerald-900 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800 flex items-start gap-2">
                 <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                <span>
-                  <strong>Bảo đảm Escrow Nông Trợ Xanh:</strong> Người bán chỉ nhận được tiền khi bạn bấm "Đã nhận hàng khỏe mạnh". Cam kết đền bù 100% nếu cây bị sốc nhiệt, gãy dập hoặc hạt không nảy mầm.
-                </span>
+                <div className="space-y-0.5">
+                  <div>
+                    <strong>{t('mktEscrowGuaranteeStrong')}</strong> {t('mktEscrowGuaranteeBody')}
+                  </div>
+                  <div className="text-emerald-700 dark:text-emerald-300">
+                    {t('secMarketCheckoutEscrowNote')}
+                  </div>
+                </div>
               </div>
 
               {/* Action Buttons */}
@@ -1733,14 +1801,17 @@ export const MarketView: React.FC = () => {
                   onClick={() => setShowCheckoutModal(false)}
                   className="px-4 py-2.5 rounded-2xl bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-bold text-xs cursor-pointer"
                 >
-                  Quay Lại Giỏ
+                  {t('mktBackToCartBtn')}
                 </button>
 
                 <button
                   type="submit"
                   className="px-6 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs shadow-lg shadow-emerald-600/30 transition-all cursor-pointer"
                 >
-                  Xác Nhận Đặt Hàng ({cartGrandTotal.toLocaleString('vi-VN')} đ)
+                  {t('mktConfirmOrderBtn', {
+                    total: cartGrandTotal.toLocaleString(localeTag),
+                    currency: t('svcCurrencySymbol'),
+                  })}
                 </button>
               </div>
             </form>
@@ -1760,33 +1831,38 @@ export const MarketView: React.FC = () => {
 
             <div>
               <h3 className="text-lg font-black text-zinc-900 dark:text-zinc-100">
-                Đặt Hàng Thành Công!
+                {t('mktOrderSuccessTitle')}
               </h3>
               <p className="text-xs text-zinc-500 mt-1">
-                Đơn hàng của bạn đã được tiếp nhận và kích hoạt bảo hiểm tạm giữ Escrow an toàn.
+                {t('mktOrderSuccessDesc')}
               </p>
             </div>
 
             <div className="p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-800/80 text-left text-xs space-y-2 border border-zinc-100 dark:border-zinc-700">
               <div className="flex justify-between">
-                <span className="text-zinc-400">Mã đơn hàng:</span>
+                <span className="text-zinc-400">{t('mktSuccessOrderId')}</span>
                 <strong className="text-zinc-900 dark:text-zinc-100">{checkoutSuccessOrder.id}</strong>
               </div>
               <div className="flex justify-between">
-                <span className="text-zinc-400">Mã vận đơn bưu cục:</span>
+                <span className="text-zinc-400">{t('mktSuccessTrackingCode')}</span>
                 <strong className="text-emerald-700 dark:text-emerald-400">{checkoutSuccessOrder.trackingCode}</strong>
               </div>
               <div className="flex justify-between">
-                <span className="text-zinc-400">Mã bảo hiểm Escrow:</span>
+                <span className="text-zinc-400">{t('mktSuccessEscrowCode')}</span>
                 <strong className="text-emerald-700 dark:text-emerald-400">{checkoutSuccessOrder.escrowProtectionCode}</strong>
               </div>
               <div className="flex justify-between">
-                <span className="text-zinc-400">Tổng thanh toán:</span>
-                <strong className="text-rose-600 font-black">{checkoutSuccessOrder.totalAmount.toLocaleString('vi-VN')} đ</strong>
+                <span className="text-zinc-400">{t('mktTotalPaymentLabel')}</span>
+                <strong className="text-rose-600 font-black">
+                  {checkoutSuccessOrder.totalAmount.toLocaleString(localeTag)} {t('svcCurrencySymbol')}
+                </strong>
               </div>
               <div className="flex justify-between">
-                <span className="text-zinc-400">Người nhận:</span>
-                <span className="text-zinc-700 dark:text-zinc-300">{checkoutSuccessOrder.buyerName} - {checkoutSuccessOrder.buyerPhone}</span>
+                <span className="text-zinc-400">{t('mktSuccessRecipient')}</span>
+                <span className="text-zinc-700 dark:text-zinc-300">
+                  {piiRevealed ? checkoutSuccessOrder.buyerName : maskName(checkoutSuccessOrder.buyerName)} -{' '}
+                  {piiRevealed ? checkoutSuccessOrder.buyerPhone : maskPhone(checkoutSuccessOrder.buyerPhone)}
+                </span>
               </div>
             </div>
 
@@ -1798,7 +1874,7 @@ export const MarketView: React.FC = () => {
                 }}
                 className="w-full py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-md transition-colors cursor-pointer"
               >
-                Xem Lộ Trình Vận Chuyển Đơn Hàng →
+                {t('mktViewOrderRouteBtn')}
               </button>
             </div>
           </div>

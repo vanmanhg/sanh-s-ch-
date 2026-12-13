@@ -1,4 +1,5 @@
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import { Loader2 } from 'lucide-react';
 
 interface GoogleSignInButtonProps {
@@ -10,15 +11,17 @@ interface GoogleSignInButtonProps {
 export const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
   onClick,
   disabled = false,
-  label = 'Sign in with Google',
+  label,
 }) => {
+  const { t } = useTranslation();
+  const displayLabel = label || t('driveSignInBtn');
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
       className="inline-flex items-center justify-center gap-3 px-5 py-2.5 rounded-full bg-white dark:bg-zinc-900 border border-[#747775] dark:border-zinc-600 text-[#1F1F1F] dark:text-zinc-100 text-sm font-medium shadow-xs hover:bg-zinc-50 dark:hover:bg-zinc-800 active:bg-zinc-100 dark:active:bg-zinc-700 transition-colors cursor-pointer disabled:opacity-60"
-      aria-label={label}
+      aria-label={displayLabel}
     >
       {disabled ? (
         <Loader2 className="w-[18px] h-[18px] animate-spin text-zinc-500" />
@@ -49,7 +52,7 @@ export const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
           <path fill="none" d="M0 0h48v48H0z" />
         </svg>
       )}
-      <span className="tracking-[0.25px] whitespace-nowrap">{label}</span>
+      <span className="tracking-[0.25px] whitespace-nowrap">{displayLabel}</span>
     </button>
   );
 };

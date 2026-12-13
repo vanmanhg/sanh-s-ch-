@@ -24,17 +24,28 @@ export interface TreatmentStep {
 export interface DiagnosisPayload {
   plantId?: string;
   plantName: string;
+  scientificName?: string;
   diseaseName: string;
   pathogenType: string;
   severity: 'Nhẹ' | 'Trung bình' | 'Nghiêm trọng' | 'Khỏe mạnh';
   confidence: number;
   isHealthy: boolean;
+  affectedAreaPercent?: number;
+  spreadRisk?: 'low' | 'medium' | 'high';
+  quarantineRecommended?: boolean;
+  immediateAction?: string;
+  firstAidTiming?: string;
   causes: string;
   symptoms: string[];
   treatmentSteps?: TreatmentStep[];
   organicTreatment: string[];
   chemicalTreatment: string[];
   prevention: string[];
+  lightRequirement?: string;
+  waterRequirement?: string;
+  wateringFrequencyDays?: number;
+  soilType?: string;
+  fertilizerSchedule?: string;
   farmerNotes?: string;
   thumbnailDataUrl?: string;
   followUpDays?: number;
@@ -145,8 +156,41 @@ export async function saveDiagnosisToFirestore(
   if (input.plantId && /^[a-zA-Z0-9_\-]+$/.test(input.plantId)) {
     docData.plantId = input.plantId.slice(0, 128);
   }
+  if (input.scientificName && input.scientificName.trim()) {
+    docData.scientificName = input.scientificName.trim().slice(0, 160);
+  }
+  if (typeof input.affectedAreaPercent === 'number' && Number.isFinite(input.affectedAreaPercent)) {
+    docData.affectedAreaPercent = Math.max(0, Math.min(100, Math.round(input.affectedAreaPercent)));
+  }
+  if (input.spreadRisk === 'low' || input.spreadRisk === 'medium' || input.spreadRisk === 'high') {
+    docData.spreadRisk = input.spreadRisk;
+  }
+  if (typeof input.quarantineRecommended === 'boolean') {
+    docData.quarantineRecommended = input.quarantineRecommended;
+  }
+  if (input.immediateAction && input.immediateAction.trim()) {
+    docData.immediateAction = input.immediateAction.trim().slice(0, 500);
+  }
+  if (input.firstAidTiming && input.firstAidTiming.trim()) {
+    docData.firstAidTiming = input.firstAidTiming.trim().slice(0, 100);
+  }
   if (steps && steps.length > 0) {
     docData.treatmentSteps = steps;
+  }
+  if (input.lightRequirement && input.lightRequirement.trim()) {
+    docData.lightRequirement = input.lightRequirement.trim().slice(0, 300);
+  }
+  if (input.waterRequirement && input.waterRequirement.trim()) {
+    docData.waterRequirement = input.waterRequirement.trim().slice(0, 300);
+  }
+  if (typeof input.wateringFrequencyDays === 'number' && Number.isFinite(input.wateringFrequencyDays)) {
+    docData.wateringFrequencyDays = Math.max(1, Math.min(30, Math.round(input.wateringFrequencyDays)));
+  }
+  if (input.soilType && input.soilType.trim()) {
+    docData.soilType = input.soilType.trim().slice(0, 300);
+  }
+  if (input.fertilizerSchedule && input.fertilizerSchedule.trim()) {
+    docData.fertilizerSchedule = input.fertilizerSchedule.trim().slice(0, 300);
   }
   if (input.farmerNotes && input.farmerNotes.trim()) {
     docData.farmerNotes = input.farmerNotes.trim().slice(0, 500);
@@ -186,17 +230,35 @@ export function subscribeUserDiagnoses(
           ownerId: String(raw.ownerId || uid),
           plantId: typeof raw.plantId === 'string' ? raw.plantId : undefined,
           plantName: String(raw.plantName || ''),
+          scientificName: typeof raw.scientificName === 'string' ? raw.scientificName : undefined,
           diseaseName: String(raw.diseaseName || ''),
           pathogenType: String(raw.pathogenType || ''),
           severity: normalizeSeverity(raw.severity),
           confidence: Number(raw.confidence || 0),
           isHealthy: Boolean(raw.isHealthy),
+          affectedAreaPercent:
+            typeof raw.affectedAreaPercent === 'number' ? raw.affectedAreaPercent : undefined,
+          spreadRisk:
+            raw.spreadRisk === 'low' || raw.spreadRisk === 'medium' || raw.spreadRisk === 'high'
+              ? raw.spreadRisk
+              : undefined,
+          quarantineRecommended:
+            typeof raw.quarantineRecommended === 'boolean' ? raw.quarantineRecommended : undefined,
+          immediateAction: typeof raw.immediateAction === 'string' ? raw.immediateAction : undefined,
+          firstAidTiming: typeof raw.firstAidTiming === 'string' ? raw.firstAidTiming : undefined,
           causes: String(raw.causes || ''),
           symptoms: Array.isArray(raw.symptoms) ? raw.symptoms : [],
           treatmentSteps: Array.isArray(raw.treatmentSteps) ? raw.treatmentSteps : undefined,
           organicTreatment: Array.isArray(raw.organicTreatment) ? raw.organicTreatment : [],
           chemicalTreatment: Array.isArray(raw.chemicalTreatment) ? raw.chemicalTreatment : [],
           prevention: Array.isArray(raw.prevention) ? raw.prevention : [],
+          lightRequirement: typeof raw.lightRequirement === 'string' ? raw.lightRequirement : undefined,
+          waterRequirement: typeof raw.waterRequirement === 'string' ? raw.waterRequirement : undefined,
+          wateringFrequencyDays:
+            typeof raw.wateringFrequencyDays === 'number' ? raw.wateringFrequencyDays : undefined,
+          soilType: typeof raw.soilType === 'string' ? raw.soilType : undefined,
+          fertilizerSchedule:
+            typeof raw.fertilizerSchedule === 'string' ? raw.fertilizerSchedule : undefined,
           farmerNotes: typeof raw.farmerNotes === 'string' ? raw.farmerNotes : undefined,
           thumbnailDataUrl:
             typeof raw.thumbnailDataUrl === 'string' ? raw.thumbnailDataUrl : undefined,

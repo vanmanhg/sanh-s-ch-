@@ -14,6 +14,33 @@ import {
 } from './src/db/carePlans.ts';
 import { getOrCreateUser } from './src/db/users.ts';
 import * as webpush from 'web-push';
+import { AuthRequest, requireAuth, resolveCareScope } from './src/middleware/auth.ts';
+import {
+  applySecurityHeaders,
+  createRateLimiter,
+  decryptSensitiveValue,
+  encryptSensitiveValue,
+  generateBase32Secret,
+  generateRecoveryCodes,
+  isPersistentMasterKeyConfigured,
+  issueStepUpToken,
+  maskIpHint,
+  verifyAndConsumeRecoveryCode,
+  verifyStepUpToken,
+  verifyTotpCode,
+} from './src/lib/serverSecurity.ts';
+import {
+  activateTotp,
+  appendSecurityAuditLog,
+  disableTotp,
+  eraseAllUserCloudSqlData,
+  getOrCreateSecurityProfile,
+  getSecurityAuditLogs,
+  savePendingTotpSecret,
+  updateLastUsedTotpStep,
+  updateRecoveryCodeHashes,
+  updateSecurityPreferences,
+} from './src/db/security.ts';
 
 dotenv.config();
 
@@ -53,8 +80,35 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+app.use(applySecurityHeaders);
 app.use(express.json({ limit: '30mb' }));
 app.use(express.urlencoded({ extended: true, limit: '30mb' }));
+
+const aiRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 45,
+  keyPrefix: 'ai',
+  message: 'Hệ thống AI đang nhận quá nhiều yêu cầu từ thiết bị này. Vui lòng chờ vài giây.',
+});
+
+const otpRateLimiter = createRateLimiter({
+  windowMs: 5 * 60 * 1000,
+  maxRequests: 10,
+  keyPrefix: 'otp',
+  message: 'Quá nhiều lần thử mã xác thực 2FA. Vui lòng đợi 5 phút rồi thử lại.',
+});
+
+const pushRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 30,
+  keyPrefix: 'push',
+});
+
+app.use('/api/gemini', aiRateLimiter);
+app.use('/api/experts/consult', aiRateLimiter);
+app.use('/api/care-plans/generate-recommendation', aiRateLimiter);
 
 // Initialize GoogleGenAI SDK
 const apiKey = process.env.GEMINI_API_KEY || '';
@@ -108,7 +162,7 @@ async function generateContentWithRetry(params: {
   }
 
   const primaryModel = params.primaryModel || 'gemini-4-hydrogen';
-  const fallbackModel = params.fallbackModel || 'gemini-3.1-flash-lite';
+  const fallbackModel = params.fallbackModel || 'gemini-3.5-flash-lite';
   const modelsToTry = [primaryModel, fallbackModel];
   let lastError: any = null;
 
@@ -158,7 +212,7 @@ const SYSTEM_INSTRUCTION_EXPERT = `Bạn là Bác Sĩ Cây Trồng & Kỹ Sư N�
 Bạn có hơn 20 năm kinh nghiệm trong lĩnh vực làm vườn đô thị, hoa kiểng, cây ăn trái, lúa nước và nông nghiệp hữu cơ sạch tại Việt Nam và Đông Nam Á.
 Tính cách: Ân cần, thực tế, dễ hiểu, hướng dẫn từng bước rõ ràng cho bà con nông dân và người yêu cây.
 Luôn ưu tiên các giải pháp sinh học, hữu cơ an toàn (phân chuồng ủ hoai, trichoderma, dầu neem, gừng tỏi ớt, vi sinh bản địa IMO) trước khi đề xuất thuốc bảo vệ thực vật cần thiết.
-Hỗ trợ trả lời tự nhiên bằng Tiếng Việt (vi), English (en), 中文简体 (zh), ភាសាខ្មែរ (km), và 日本語 (ja).`;
+Hỗ trợ trả lời tự nhiên bằng Tiếng Việt (vi), English (en), 中文简体 (zh), ភាសាខ្មែរ (km), 日本語 (ja), ภาษาไทย (th), Bahasa Melayu (ms), Bahasa Indonesia (id), हिन्दी (hi), và Português do Brasil (pt).`;
 
 const CHAT_LANGUAGE_LABELS: Record<string, string> = {
   vi: 'Tiếng Việt (Vietnamese)',
@@ -166,12 +220,17 @@ const CHAT_LANGUAGE_LABELS: Record<string, string> = {
   zh: 'Simplified Chinese (简体中文)',
   km: 'Khmer (ភាសាខ្មែរ)',
   ja: 'Japanese (日本語)',
+  th: 'Thai (ภาษาไทย)',
+  ms: 'Malay (Bahasa Melayu)',
+  id: 'Indonesian (Bahasa Indonesia)',
+  hi: 'Hindi (हिन्दी)',
+  pt: 'Brazilian Portuguese (Português do Brasil)',
 };
 
-// 1. Multi-turn Chat endpoint
+// 1. Multi-turn Chat endpoint (supports gardenContext & scenario awareness)
 app.post('/api/gemini/chat', async (req, res) => {
   try {
-    const { messages, userMessage, language = 'vi' } = req.body;
+    const { messages, userMessage, language = 'vi', gardenContext, activeScenario } = req.body;
     if (!userMessage && (!messages || messages.length === 0)) {
       return res.status(400).json({ error: 'Nội dung tin nhắn không được để trống.' });
     }
@@ -197,11 +256,42 @@ app.post('/api/gemini/chat', async (req, res) => {
       });
     }
 
+    const contextLines: string[] = [];
+    if (gardenContext && typeof gardenContext === 'object') {
+      if (gardenContext.location) {
+        contextLines.push(`Khu vực vườn: ${String(gardenContext.location).slice(0, 120)}`);
+      }
+      if (gardenContext.weather) {
+        const w = gardenContext.weather;
+        contextLines.push(
+          `Thời tiết hiện tại: ${w.temp ?? '--'}°C, ẩm không khí ${w.humidity ?? '--'}%, tình trạng ${w.condition || 'ổn định'}`
+        );
+      }
+      if (Array.isArray(gardenContext.plants) && gardenContext.plants.length > 0) {
+        const plantSummary = gardenContext.plants
+          .slice(0, 10)
+          .map(
+            (p: any) =>
+              `${p.name} (độ ẩm đất ${p.moisture ?? '--'}%, sức khỏe ${p.healthScore ?? '--'}/100, chu kỳ tưới ${p.wateringDays ?? '--'} ngày)`
+          )
+          .join('; ');
+        contextLines.push(`Cây trồng trong vườn: ${plantSummary}`);
+      }
+    }
+
+    const scenarioPrompt = activeScenario
+      ? `\nKịch bản hỗ trợ đang chọn: ${String(activeScenario).slice(0, 160)}.`
+      : '';
+    const gardenBlock =
+      contextLines.length > 0
+        ? `\nDữ liệu thực tế từ vườn của người dùng:\n- ${contextLines.join('\n- ')}\nHãy đối chiếu trực tiếp dữ liệu này nếu câu hỏi liên quan đến vườn, tưới nước, sâu bệnh hoặc thời tiết.`
+        : '';
+
     const targetLangLabel = CHAT_LANGUAGE_LABELS[String(language)] || CHAT_LANGUAGE_LABELS.vi;
     const response = await generateContentWithRetry({
       contents,
       config: {
-        systemInstruction: `${SYSTEM_INSTRUCTION_EXPERT}\nHãy trả lời câu hỏi này bằng ngôn ngữ: ${targetLangLabel}.`,
+        systemInstruction: `${SYSTEM_INSTRUCTION_EXPERT}${scenarioPrompt}${gardenBlock}\nTrả lời súc tích, dễ đọc thành tiếng (không dùng bảng phức tạp).\nHãy trả lời câu hỏi này bằng ngôn ngữ: ${targetLangLabel}.`,
       },
     });
 
@@ -213,6 +303,142 @@ app.post('/api/gemini/chat', async (req, res) => {
     return res.status(statusCode).json({
       error: 'Không thể kết nối đến AI nông nghiệp.',
       fallbackReply: 'Bác sĩ cây trồng lưu ý: Hãy kiểm tra độ ẩm của đất trước khi tưới, đảm bảo chậu thoát nước tốt và cách ly cây bệnh để tránh lây lan sang các cây khỏe mạnh.',
+      details: error?.message,
+    });
+  }
+});
+
+// 1B. Hybrid Speech-to-Text Audio Transcription endpoint (gemini-3.5-transcribe)
+app.post('/api/gemini/transcribe', async (req, res) => {
+  try {
+    const { audioBase64, mimeType = 'audio/webm', language = 'vi' } = req.body;
+    if (!audioBase64 || typeof audioBase64 !== 'string') {
+      return res.status(400).json({ error: 'Thiếu dữ liệu âm thanh để chuyển thành văn bản.' });
+    }
+    if (!apiKey) {
+      return res.status(400).json({ error: 'GEMINI_API_KEY chưa được cấu hình trên máy chủ.' });
+    }
+
+    const allowedAudioMimes = ['audio/webm', 'audio/mp4', 'audio/ogg', 'audio/wav', 'audio/mpeg', 'audio/mp3'];
+    const cleanMime = allowedAudioMimes.includes(String(mimeType)) ? String(mimeType) : 'audio/webm';
+    const targetLangLabel = CHAT_LANGUAGE_LABELS[String(language)] || CHAT_LANGUAGE_LABELS.vi;
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-3.5-transcribe',
+      contents: {
+        parts: [
+          {
+            inlineData: {
+              mimeType: cleanMime,
+              data: audioBase64,
+            },
+          },
+          {
+            text: `Transcribe this agricultural voice recording accurately into ${targetLangLabel}. Only return the exact spoken transcript with proper punctuation, no extra commentary. Preserve regional Vietnamese crop, pest, and bio-input terms (sầu riêng, cà chua, xì mủ, rệp sáp, bọ trĩ, dầu neem, Trichoderma, phân trùn quế, độ ẩm).`,
+          },
+        ],
+      },
+    });
+
+    const transcript = (response.text || '').trim();
+    return res.json({ transcript, model: 'gemini-3.5-transcribe' });
+  } catch (error: any) {
+    console.error('Error in /api/gemini/transcribe:', error);
+    const statusCode = extractGeminiErrorStatus(error);
+    return res.status(statusCode).json({
+      error: 'Không thể chuyển đổi giọng nói sang văn bản lúc này.',
+      details: error?.message,
+    });
+  }
+});
+
+// 1C. Voice-to-Journal Structured Slot Filling endpoint
+app.post('/api/gemini/voice-journal-parse', async (req, res) => {
+  try {
+    const { transcript, plants = [], language = 'vi' } = req.body;
+    if (!transcript || typeof transcript !== 'string' || !transcript.trim()) {
+      return res.status(400).json({ error: 'Nội dung ghi âm trống.' });
+    }
+
+    const plantDirectory = Array.isArray(plants)
+      ? plants.slice(0, 25).map((p: any) => ({ id: String(p.id), name: String(p.name) }))
+      : [];
+
+    const targetLangLabel = CHAT_LANGUAGE_LABELS[String(language)] || CHAT_LANGUAGE_LABELS.vi;
+
+    const response = await generateContentWithRetry({
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text: `Phân tích lời nói ghi nhật ký cây trồng sau và trích xuất thành JSON có cấu trúc.
+Danh sách cây trong vườn hiện tại: ${JSON.stringify(plantDirectory)}
+Lời nói nông dân: "${transcript.trim()}"
+Ngôn ngữ đầu ra cho notes/observations/tags: ${targetLangLabel}.
+Quy tắc:
+- Nếu nhắc tên cây khớp gần đúng với danh sách vườn, điền đúng matchedPlantId.
+- vitalityStatus chỉ nhận 1 trong 4 giá trị: thriving, flowering, steady, needs_care.
+- Chỉ điền heightCm, leafCount, soilMoisturePercent nếu người nói có đề cập con số (chú ý quy đổi 1 mét = 100 cm, "phân" = cm).
+- notes viết lại ngắn gọn, sạch lỗi chính tả giọng nói nhưng giữ nguyên đủ ý thực tế.`,
+            },
+          ],
+        },
+      ],
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            matchedPlantId: { type: Type.STRING },
+            vitalityStatus: { type: Type.STRING },
+            notes: { type: Type.STRING },
+            observations: { type: Type.STRING },
+            heightCm: { type: Type.NUMBER },
+            leafCount: { type: Type.INTEGER },
+            soilMoisturePercent: { type: Type.INTEGER },
+            tags: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
+          },
+          required: ['notes', 'vitalityStatus', 'tags'],
+        },
+      },
+    });
+
+    const parsed = parseGeminiJsonResponse<any>(response.text);
+    const validVitality = ['thriving', 'flowering', 'steady', 'needs_care'].includes(parsed.vitalityStatus)
+      ? parsed.vitalityStatus
+      : 'steady';
+
+    return res.json({
+      matchedPlantId: parsed.matchedPlantId || undefined,
+      vitalityStatus: validVitality,
+      notes: String(parsed.notes || transcript.trim()).slice(0, 1500),
+      observations: parsed.observations ? String(parsed.observations).slice(0, 1000) : undefined,
+      heightCm:
+        typeof parsed.heightCm === 'number' && Number.isFinite(parsed.heightCm)
+          ? Math.max(0, Math.min(5000, parsed.heightCm))
+          : undefined,
+      leafCount:
+        typeof parsed.leafCount === 'number' && Number.isFinite(parsed.leafCount)
+          ? Math.max(0, Math.min(10000, Math.round(parsed.leafCount)))
+          : undefined,
+      soilMoisturePercent:
+        typeof parsed.soilMoisturePercent === 'number' && Number.isFinite(parsed.soilMoisturePercent)
+          ? Math.max(0, Math.min(100, Math.round(parsed.soilMoisturePercent)))
+          : undefined,
+      tags: Array.isArray(parsed.tags)
+        ? parsed.tags.map((t: any) => String(t).slice(0, 40)).slice(0, 6)
+        : [],
+    });
+  } catch (error: any) {
+    console.error('Error in /api/gemini/voice-journal-parse:', error);
+    const statusCode = extractGeminiErrorStatus(error);
+    return res.status(statusCode).json({
+      error: 'Không thể bóc tách cấu trúc nhật ký từ giọng nói.',
       details: error?.message,
     });
   }
@@ -428,13 +654,15 @@ app.post('/api/gemini/diagnose', async (req, res) => {
     const prompt = `Bạn là Tiến sĩ Bệnh học Thực vật (Plant Pathologist) & Chuyên gia Bảo vệ Thực vật hữu cơ với 20 năm kinh nghiệm thực địa.
 Hãy kiểm tra và phân tích thật kỹ bức ảnh cây trồng được cung cấp (vùng trọng tâm người dùng chọn: ${partLabel}):
 1. Kiểm tra chất lượng ảnh (isPlantDetected): Đặt false nếu ảnh hoàn toàn tối đen, quá mờ nhòe không nhìn thấy mô thực vật, hoặc không phải cây trồng/bệnh cây. Khi false hoặc confidence < 70, giải thích rõ trong unclearReason cần chụp lại góc nào/điều kiện ánh sáng nào để chẩn đoán chính xác.
-2. Nhận diện loài cây trồng (plantName), xác định chính xác bệnh hại, sâu hại hoặc rối loạn sinh lý/thiếu dinh dưỡng (diseaseName) và nhóm tác nhân gây hại (pathogenType: Nấm, Vi khuẩn, Virus, Côn trùng / Nhện hại, Rối loạn sinh lý / Thiếu dinh dưỡng, hoặc Khỏe mạnh).
+2. Quan sát kỹ vùng lá/mô tổn thương: quầng vàng (chlorosis), viền đốm nâu/đen (necrotic lesion), lớp phấn trắng/nấm mốc, dấu chích hút mặt dưới lá, hoặc thối nhũn. Nhận diện loài cây trồng (plantName), xác định chính xác bệnh hại, sâu hại hoặc rối loạn sinh lý/thiếu dinh dưỡng (diseaseName) và nhóm tác nhân gây hại (pathogenType: Nấm, Vi khuẩn, Virus, Côn trùng / Nhện hại, Rối loạn sinh lý / Thiếu dinh dưỡng, hoặc Khỏe mạnh).
 3. Đánh giá CHI TIẾT MỨC ĐỘ ẢNH HƯỞNG (Severity & Impact):
    - severity: BẮT BUỘC dùng chính xác một trong 4 giá trị tiếng Việt sau để chuẩn hóa hệ thống: "Khỏe mạnh", "Nhẹ", "Trung bình", hoặc "Nghiêm trọng".
    - affectedAreaPercent: Ước tính phần trăm diện tích mô lá/thân/trái nhìn thấy bị tổn thương (0-100).
    - spreadRisk: Nguy cơ lây lan ("low", "medium", hoặc "high").
    - quarantineRecommended: true nếu là bệnh nấm/vi khuẩn/virus hoặc rệp sáp/bọ trĩ dễ lây lan cần cách ly khỏi cây khỏe.
    - urgencyLevel: Mức độ khẩn cấp xử lý ("urgent", "monitor", hoặc "safe").
+   - immediateAction: 1-2 câu chỉ dẫn xử lý sơ cứu ngay lập tức tại vườn (ví dụ: cắt bỏ lá bệnh, cách ly cây, ngừng tưới phun lên tán lá, pha dầu Neem/Trichoderma).
+   - firstAidTiming: Khung thời gian khuyến nghị hành động (ví dụ: "Ngay trong hôm nay", "Trong 24 giờ", hoặc "Định kỳ 3-7 ngày").
    - impactAssessment: Tóm tắt 1-2 câu đánh giá mức độ ảnh hưởng đến quang hợp, sinh trưởng, rễ và nguy cơ mất năng suất/chết cây nếu không xử lý.
 4. Nếu có bệnh khác có triệu chứng gần giống, liệt kê 1-2 chẩn đoán phân biệt (differentialDiagnoses) kèm dấu hiệu phân biệt để người trồng đối chiếu thêm trên cây thực tế.
 5. Đề xuất PHÁC ĐỒ ĐIỀU TRỊ CỤ THỂ & PHÒNG NGỪA:
@@ -490,6 +718,14 @@ ${notes ? `Ghi chú triệu chứng của người trồng: "${String(notes).sli
             impactAssessment: {
               type: Type.STRING,
               description: 'Đánh giá ngắn tác động của bệnh lên khả năng quang hợp, phát triển và nguy cơ nếu chậm xử lý',
+            },
+            immediateAction: {
+              type: Type.STRING,
+              description: 'Hành động xử lý kịp thời đầu tiên (1-2 câu trực diện, dễ thực hiện ngay)',
+            },
+            firstAidTiming: {
+              type: Type.STRING,
+              description: 'Khung thời gian xử lý sơ cứu (ví dụ: Ngay trong hôm nay, Trong 24 giờ)',
             },
             spreadRisk: {
               type: Type.STRING,
@@ -564,6 +800,8 @@ ${notes ? `Ghi chú triệu chứng của người trồng: "${String(notes).sli
             'isHealthy',
             'affectedAreaPercent',
             'impactAssessment',
+            'immediateAction',
+            'firstAidTiming',
             'spreadRisk',
             'quarantineRecommended',
             'urgencyLevel',
@@ -598,6 +836,15 @@ ${notes ? `Ghi chú triệu chứng của người trồng: "${String(notes).sli
           ? 'safe'
           : 'monitor',
       quarantineRecommended: Boolean(rawParsed.quarantineRecommended) && !isHealthy,
+      immediateAction:
+        String(rawParsed.immediateAction || '').trim() ||
+        (Array.isArray(rawParsed.treatmentSteps) && rawParsed.treatmentSteps[0]?.detail) ||
+        (Array.isArray(rawParsed.organicTreatment) && rawParsed.organicTreatment[0]) ||
+        String(rawParsed.impactAssessment || ''),
+      firstAidTiming:
+        String(rawParsed.firstAidTiming || '').trim() ||
+        (Array.isArray(rawParsed.treatmentSteps) && rawParsed.treatmentSteps[0]?.timing) ||
+        (isHealthy ? 'Định kỳ' : 'Ngay trong hôm nay'),
       differentialDiagnoses: Array.isArray(rawParsed.differentialDiagnoses)
         ? rawParsed.differentialDiagnoses.slice(0, 3)
         : [],
@@ -611,6 +858,277 @@ ${notes ? `Ghi chú triệu chứng của người trồng: "${String(notes).sli
       statusCode === 503 || statusCode === 429
         ? 'Máy chủ AI chẩn đoán bệnh đang quá tải tạm thời. Vui lòng thử lại sau vài giây.'
         : 'Không thể phân tích ảnh bệnh cây lúc này. Vui lòng thử lại hoặc kiểm tra kết nối.';
+    return res.status(statusCode).json({
+      error: errorMessage,
+      details: error?.message,
+    });
+  }
+});
+
+// 3b. Unified AI Plant Vision (Species Identification + Care Guide + Disease Diagnosis + Treatment Solutions)
+app.post('/api/gemini/plant-vision', async (req, res) => {
+  try {
+    const {
+      imageBase64,
+      mimeType: requestedMimeType = 'image/jpeg',
+      language = 'vi',
+      focusPart,
+      affectedPart = 'whole',
+      userHint,
+      notes,
+      plantContext,
+    } = req.body;
+
+    if (!imageBase64 || typeof imageBase64 !== 'string') {
+      return res.status(400).json({ error: 'Thiếu dữ liệu hình ảnh cây trồng.' });
+    }
+
+    const dataUriMatch = imageBase64.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,/);
+    const detectedMimeType = dataUriMatch?.[1] || requestedMimeType || 'image/jpeg';
+    const cleanBase64 = imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
+
+    if (!cleanBase64 || cleanBase64.length < 100) {
+      return res.status(400).json({
+        error: 'Dữ liệu ảnh không hợp lệ hoặc bị trống. Vui lòng chọn hoặc chụp lại ảnh rõ nét.',
+      });
+    }
+
+    const targetLangLabel = CHAT_LANGUAGE_LABELS[String(language)] || CHAT_LANGUAGE_LABELS.vi;
+    const partMap: Record<string, string> = {
+      whole: 'Toàn cây / Tán lá chung',
+      leaf: 'Lá cây (mặt trên / mặt dưới)',
+      stem: 'Thân, cành hoặc vỏ cây',
+      root: 'Gốc, cổ rễ hoặc vùng đất quanh gốc',
+      flower: 'Hoa hoặc nụ',
+      fruit: 'Quả hoặc hạt',
+      flower_fruit: 'Hoa, nụ hoặc trái/quả',
+    };
+    const effectiveFocus = focusPart || partMap[String(affectedPart)] || String(affectedPart || 'Toàn cây');
+    const plantHint = plantContext?.name
+      ? `Cây trồng liên kết trong vườn: "${plantContext.name}" (${plantContext.scientificName || ''}), độ ẩm đất: ${plantContext.soilMoisturePercent ?? 'không rõ'}%.`
+      : '';
+    const extraNotes = [userHint, notes]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .map(v => v.trim().slice(0, 300))
+      .join(' | ');
+
+    const prompt = `Bạn là Chuyên gia Thực vật học (Plant Taxonomist) đồng thời là Tiến sĩ Bệnh học Thực vật (Plant Pathologist) giàu kinh nghiệm.
+Hãy thực hiện PHÂN TÍCH TOÀN DIỆN 2 TRONG 1 từ bức ảnh cây trồng được cung cấp (vùng trọng tâm: ${effectiveFocus}):
+
+PHẦN 1 — NHẬN DIỆN LOÀI CÂY & HƯỚNG DẪN CHĂM SÓC CHI TIẾT:
+- Kiểm tra chất lượng ảnh (isPlant = true nếu thấy rõ mô thực vật/lá/thân/hoa/quả; false nếu ảnh tối đen, quá mờ hoặc không phải thực vật).
+- Quan sát kỹ phiến lá, gân lá, mép lá, cách mọc lá, thân/vỏ, hoa/quả để xác định chính xác tên thông dụng (name), tên khoa học Latin (scientificName), họ thực vật (family), các đặc điểm hình thái quan sát trực tiếp (identifyingFeatures), và 2-3 loài tương đồng dễ nhầm lẫn kèm điểm phân biệt (possibleMatches).
+- Cung cấp thông số chăm sóc thực tế: nhu cầu ánh sáng (lightRequirement), hướng dẫn & tần suất tưới (waterRequirement, wateringFrequencyDays 1-14), loại đất/giá thể (soilType), nhiệt độ (temperature), độ ẩm (humidity), lịch bón phân (fertilizerSchedule), độ khó (careLevel: Dễ/Trung bình/Khó), độ an toàn/độc tính (toxicity), và 3-4 mẹo chăm sóc hữu ích (quickTips).
+
+PHẦN 2 — SÀNG LỌC BỆNH HẠI, ĐÁNH GIÁ MỨC ĐỘ & PHÁC ĐỒ ĐIỀU TRỊ + PHÒNG NGỪA:
+- Quan sát thật kỹ phiến lá, gân lá, mép lá và bề mặt mô cây để phát hiện vết đốm đồng tâm, quầng vàng (chlorosis), lớp phấn trắng/bào tử nấm, vết cháy mép, vết chích hút côn trùng hoặc thối nhũn; xác định xem cây hoàn toàn khỏe mạnh (isHealthy = true) hay đang gặp bệnh hại/rối loạn sinh lý (isHealthy = false).
+- Nếu cây khỏe mạnh: đặt diseaseName thể hiện trạng thái khỏe mạnh, pathogenType = "Khỏe mạnh", severity = "Khỏe mạnh", affectedAreaPercent = 0, spreadRisk = "low", quarantineRecommended = false, urgencyLevel = "safe", chemicalTreatment = [], immediateAction = hành động chăm sóc duy trì tốt nhất hôm nay, firstAidTiming = "Duy trì định kỳ", vẫn đưa ra triệu chứng tích cực quan sát được trong symptoms và các bước chăm sóc phòng ngừa bệnh chủ động trong treatmentSteps & prevention.
+- Nếu có dấu hiệu bệnh/sâu hại/rối loạn sinh lý: xác định rõ tên bệnh (diseaseName), nhóm tác nhân (pathogenType), severity BẮT BUỘC dùng đúng 1 trong 4 chuỗi chuẩn: "Khỏe mạnh", "Nhẹ", "Trung bình", hoặc "Nghiêm trọng", ước lượng % mô tổn thương (affectedAreaPercent 0-100), spreadRisk ("low"|"medium"|"high"), quarantineRecommended (boolean), urgencyLevel ("urgent"|"monitor"|"safe"), đánh giá tác động (impactAssessment), giải pháp xử lý kịp thời ngay trong 24h thật ngắn gọn & trực diện (immediateAction, 1-2 câu hành động cụ thể), khung thời gian thực hiện (firstAidTiming, ví dụ "Ngay trong hôm nay" hoặc "Trong 24 giờ"), triệu chứng quan sát (symptoms), nguyên nhân (causes), chẩn đoán phân biệt (differentialDiagnoses), 3-5 bước xử lý theo trình tự thời gian (treatmentSteps), giải pháp hữu cơ/sinh học ưu tiên (organicTreatment), thuốc BVTV an toàn kèm lưu ý cách ly khi cần (chemicalTreatment), và 3-5 biện pháp phòng ngừa tái nhiễm lâu dài (prevention), cùng số ngày kiểm tra lại (followUpDays).
+
+Ngoại trừ các trường mã hệ thống ("severity", "spreadRisk", "urgencyLevel"), toàn bộ nội dung văn bản phải trình bày tự nhiên, rõ ràng bằng ngôn ngữ: ${targetLangLabel}.
+${plantHint}
+${extraNotes ? `Ghi chú bổ sung từ người dùng: "${extraNotes}"` : ''}`;
+
+    const response = await generateContentWithRetry({
+      contents: {
+        parts: [
+          {
+            inlineData: {
+              mimeType: detectedMimeType,
+              data: cleanBase64,
+            },
+          },
+          { text: prompt },
+        ],
+      },
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            isPlant: { type: Type.BOOLEAN },
+            confidence: { type: Type.INTEGER },
+            uncertainReason: { type: Type.STRING },
+            name: { type: Type.STRING },
+            scientificName: { type: Type.STRING },
+            family: { type: Type.STRING },
+            description: { type: Type.STRING },
+            identifyingFeatures: { type: Type.ARRAY, items: { type: Type.STRING } },
+            possibleMatches: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  name: { type: Type.STRING },
+                  scientificName: { type: Type.STRING },
+                  confidence: { type: Type.INTEGER },
+                  differenceHint: { type: Type.STRING },
+                },
+                required: ['name', 'scientificName', 'confidence', 'differenceHint'],
+              },
+            },
+            lightRequirement: { type: Type.STRING },
+            waterRequirement: { type: Type.STRING },
+            wateringFrequencyDays: { type: Type.INTEGER },
+            soilType: { type: Type.STRING },
+            temperature: { type: Type.STRING },
+            humidity: { type: Type.STRING },
+            fertilizerSchedule: { type: Type.STRING },
+            careLevel: { type: Type.STRING },
+            toxicity: { type: Type.STRING },
+            quickTips: { type: Type.ARRAY, items: { type: Type.STRING } },
+            isHealthy: { type: Type.BOOLEAN },
+            diseaseName: { type: Type.STRING },
+            pathogenType: { type: Type.STRING },
+            severity: { type: Type.STRING },
+            affectedAreaPercent: { type: Type.INTEGER },
+            impactAssessment: { type: Type.STRING },
+            immediateAction: { type: Type.STRING },
+            firstAidTiming: { type: Type.STRING },
+            spreadRisk: { type: Type.STRING },
+            quarantineRecommended: { type: Type.BOOLEAN },
+            urgencyLevel: { type: Type.STRING },
+            symptoms: { type: Type.ARRAY, items: { type: Type.STRING } },
+            causes: { type: Type.STRING },
+            differentialDiagnoses: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  name: { type: Type.STRING },
+                  pathogenType: { type: Type.STRING },
+                  likelihood: { type: Type.STRING },
+                  distinguishingSign: { type: Type.STRING },
+                },
+                required: ['name', 'pathogenType', 'likelihood', 'distinguishingSign'],
+              },
+            },
+            treatmentSteps: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  stepNumber: { type: Type.INTEGER },
+                  title: { type: Type.STRING },
+                  detail: { type: Type.STRING },
+                  timing: { type: Type.STRING },
+                },
+                required: ['stepNumber', 'title', 'detail', 'timing'],
+              },
+            },
+            organicTreatment: { type: Type.ARRAY, items: { type: Type.STRING } },
+            chemicalTreatment: { type: Type.ARRAY, items: { type: Type.STRING } },
+            prevention: { type: Type.ARRAY, items: { type: Type.STRING } },
+            followUpDays: { type: Type.INTEGER },
+          },
+          required: [
+            'isPlant',
+            'confidence',
+            'name',
+            'scientificName',
+            'family',
+            'description',
+            'identifyingFeatures',
+            'possibleMatches',
+            'lightRequirement',
+            'waterRequirement',
+            'wateringFrequencyDays',
+            'soilType',
+            'temperature',
+            'humidity',
+            'fertilizerSchedule',
+            'careLevel',
+            'toxicity',
+            'quickTips',
+            'isHealthy',
+            'diseaseName',
+            'pathogenType',
+            'severity',
+            'affectedAreaPercent',
+            'impactAssessment',
+            'immediateAction',
+            'firstAidTiming',
+            'spreadRisk',
+            'quarantineRecommended',
+            'urgencyLevel',
+            'symptoms',
+            'causes',
+            'treatmentSteps',
+            'organicTreatment',
+            'chemicalTreatment',
+            'prevention',
+            'followUpDays',
+          ],
+        },
+      },
+    });
+
+    const raw = parseGeminiJsonResponse<any>(response.text);
+    const isPlantDetected = raw.isPlant !== false;
+    const isHealthy = Boolean(raw.isHealthy);
+    const resolvedName = String(raw.name || plantContext?.name || 'Cây trồng chưa xác định');
+    const normalizedConfidence = Math.max(0, Math.min(99, Math.round(Number(raw.confidence) || 85)));
+
+    const normalizedResult = {
+      ...raw,
+      isPlant: isPlantDetected,
+      isPlantDetected,
+      name: resolvedName,
+      plantName: resolvedName,
+      scientificName: String(raw.scientificName || plantContext?.scientificName || 'Plantae'),
+      family: String(raw.family || ''),
+      confidence: normalizedConfidence,
+      wateringFrequencyDays: Math.max(1, Math.min(30, Math.round(Number(raw.wateringFrequencyDays) || 2))),
+      identifyingFeatures: Array.isArray(raw.identifyingFeatures) ? raw.identifyingFeatures.slice(0, 5) : [],
+      possibleMatches: Array.isArray(raw.possibleMatches) ? raw.possibleMatches.slice(0, 3) : [],
+      quickTips: Array.isArray(raw.quickTips) ? raw.quickTips.slice(0, 5) : [],
+      isHealthy,
+      severity: normalizeDiagnosisSeverity(raw.severity, isHealthy),
+      affectedAreaPercent: isHealthy
+        ? 0
+        : Math.max(0, Math.min(100, Math.round(Number(raw.affectedAreaPercent) || 20))),
+      spreadRisk: raw.spreadRisk === 'high' || raw.spreadRisk === 'low' ? raw.spreadRisk : 'medium',
+      urgencyLevel:
+        raw.urgencyLevel === 'urgent' || raw.urgencyLevel === 'safe'
+          ? raw.urgencyLevel
+          : isHealthy
+          ? 'safe'
+          : 'monitor',
+      quarantineRecommended: Boolean(raw.quarantineRecommended) && !isHealthy,
+      immediateAction:
+        String(raw.immediateAction || '').trim() ||
+        (Array.isArray(raw.treatmentSteps) && raw.treatmentSteps[0]?.detail) ||
+        (Array.isArray(raw.organicTreatment) && raw.organicTreatment[0]) ||
+        String(raw.impactAssessment || ''),
+      firstAidTiming:
+        String(raw.firstAidTiming || '').trim() ||
+        (Array.isArray(raw.treatmentSteps) && raw.treatmentSteps[0]?.timing) ||
+        (isHealthy ? 'Định kỳ' : 'Ngay trong hôm nay'),
+      symptoms: Array.isArray(raw.symptoms) ? raw.symptoms.slice(0, 6) : [],
+      differentialDiagnoses: Array.isArray(raw.differentialDiagnoses)
+        ? raw.differentialDiagnoses.slice(0, 3)
+        : [],
+      treatmentSteps: Array.isArray(raw.treatmentSteps) ? raw.treatmentSteps.slice(0, 5) : [],
+      organicTreatment: Array.isArray(raw.organicTreatment) ? raw.organicTreatment.slice(0, 6) : [],
+      chemicalTreatment: isHealthy
+        ? []
+        : Array.isArray(raw.chemicalTreatment)
+        ? raw.chemicalTreatment.slice(0, 6)
+        : [],
+      prevention: Array.isArray(raw.prevention) ? raw.prevention.slice(0, 6) : [],
+      followUpDays: Math.max(1, Math.min(60, Math.round(Number(raw.followUpDays) || 5))),
+    };
+
+    return res.json({ result: normalizedResult });
+  } catch (error: any) {
+    console.error('Error in /api/gemini/plant-vision:', error);
+    const statusCode = extractGeminiErrorStatus(error);
+    const errorMessage =
+      statusCode === 503 || statusCode === 429
+        ? 'Máy chủ AI thị giác thực vật đang quá tải tạm thời. Vui lòng thử lại sau vài giây.'
+        : statusCode === 403 || statusCode === 400
+        ? 'Chưa thể xác thực dịch vụ AI nhận diện ảnh. Vui lòng kiểm tra cấu hình API key trong Settings > Secrets.'
+        : 'Không thể phân tích ảnh cây & bệnh hại qua AI lúc này. Vui lòng thử chụp hoặc chọn ảnh rõ nét hơn.';
     return res.status(statusCode).json({
       error: errorMessage,
       details: error?.message,
@@ -845,7 +1363,11 @@ app.post('/api/weather/live', async (req, res) => {
       'hourly',
       'temperature_2m,relative_humidity_2m,precipitation,weather_code,wind_speed_10m,uv_index'
     );
-    url.searchParams.set('forecast_days', '2');
+    url.searchParams.set(
+      'daily',
+      'weather_code,temperature_2m_max,temperature_2m_min,relative_humidity_2m_mean,relative_humidity_2m_max,relative_humidity_2m_min,precipitation_sum,wind_speed_10m_max,uv_index_max'
+    );
+    url.searchParams.set('forecast_days', '7');
     url.searchParams.set('timezone', 'auto');
 
     const meteoRes = await fetch(url.toString(), { signal: AbortSignal.timeout(8000) });
@@ -855,6 +1377,7 @@ app.post('/api/weather/live', async (req, res) => {
     const meteo = await meteoRes.json();
     const current = meteo.current || {};
     const hourly = meteo.hourly || {};
+    const daily = meteo.daily || {};
 
     const temp = Math.round(Number(current.temperature_2m ?? 29));
     const humidity = Math.round(Number(current.relative_humidity_2m ?? 76));
@@ -907,6 +1430,46 @@ app.post('/api/weather/live', async (req, res) => {
     const peakUv24h = next24Indices.reduce((m, i) => Math.max(m, Number(hUv[i] ?? uvIndex)), uvIndex);
     const maxHumidity24h = next24Indices.reduce((m, i) => Math.max(m, Number(hHumid[i] ?? humidity)), humidity);
     const hasStormCode24h = next24Indices.some(i => Number(hCodes[i] ?? 0) >= 95);
+
+    const dTimes: string[] = Array.isArray(daily.time) ? daily.time : [];
+    const dMaxTemps: number[] = Array.isArray(daily.temperature_2m_max) ? daily.temperature_2m_max : [];
+    const dMinTemps: number[] = Array.isArray(daily.temperature_2m_min) ? daily.temperature_2m_min : [];
+    const dHumMeans: number[] = Array.isArray(daily.relative_humidity_2m_mean) ? daily.relative_humidity_2m_mean : [];
+    const dHumMaxs: number[] = Array.isArray(daily.relative_humidity_2m_max) ? daily.relative_humidity_2m_max : [];
+    const dHumMins: number[] = Array.isArray(daily.relative_humidity_2m_min) ? daily.relative_humidity_2m_min : [];
+    const dPrecipSums: number[] = Array.isArray(daily.precipitation_sum) ? daily.precipitation_sum : [];
+    const dWindMaxs: number[] = Array.isArray(daily.wind_speed_10m_max) ? daily.wind_speed_10m_max : [];
+    const dUvMaxs: number[] = Array.isArray(daily.uv_index_max) ? daily.uv_index_max : [];
+    const dCodes: number[] = Array.isArray(daily.weather_code) ? daily.weather_code : [];
+
+    const forecast7d = dTimes.slice(0, 7).map((dateStr, i) => {
+      const tempMax = Number(Number(dMaxTemps[i] ?? temp + 3).toFixed(1));
+      const tempMin = Number(Number(dMinTemps[i] ?? temp - 4).toFixed(1));
+      const tempMean = Number(((tempMax + tempMin) / 2).toFixed(1));
+      const humidityMean = Math.round(Number(dHumMeans[i] ?? humidity));
+      const humidityMax = Math.round(Number(dHumMaxs[i] ?? Math.min(98, humidityMean + 10)));
+      const humidityMin = Math.round(Number(dHumMins[i] ?? Math.max(25, humidityMean - 14)));
+      const precipitationMm = Number(Number(dPrecipSums[i] ?? 0).toFixed(1));
+      const windSpeedMax = Math.round(Number(dWindMaxs[i] ?? windSpeedKmH));
+      const uvIndexMax = Number(Number(dUvMaxs[i] ?? uvIndex).toFixed(1));
+      const dCode = Number(dCodes[i] ?? weatherCode);
+      const dMapped = mapWmoWeather(dCode, tempMax);
+      return {
+        date: dateStr,
+        tempMax,
+        tempMin,
+        tempMean,
+        humidityMean,
+        humidityMax,
+        humidityMin,
+        precipitationMm,
+        windSpeedKmH: windSpeedMax,
+        uvIndexMax,
+        weatherCode: dCode,
+        conditionLabel: dMapped.label,
+        condition: dMapped.condition,
+      };
+    });
 
     const syncedAt = new Date().toISOString();
     const nowLabel = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
@@ -1079,6 +1642,7 @@ app.post('/api/weather/live', async (req, res) => {
         dataSource: 'Open-Meteo Real-Time Satellite Feed',
         syncedAt,
         forecast24h,
+        forecast7d,
       },
       alerts,
       recommendedCrops: getLiveCropRecommendations(temp, humidity, Math.max(rainfallMm, totalRain24h)),
@@ -1087,6 +1651,35 @@ app.post('/api/weather/live', async (req, res) => {
   } catch (error: any) {
     console.warn('Live Open-Meteo fetch failed, serving resilient meteorological fallback:', error?.message);
     const syncedAt = new Date().toISOString();
+    const baseDate = new Date();
+    const fallbackForecast7d = Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(baseDate);
+      d.setDate(baseDate.getDate() + i);
+      const tempOffsets = [0, 1.2, 2.5, -1.8, -3.2, 0.5, 1.0];
+      const humOffsets = [0, -3, -6, 9, 11, 2, -2];
+      const rainValues = [4.5, 1.2, 0.0, 18.4, 26.8, 6.0, 2.5];
+      const tMax = Number((33 + tempOffsets[i]).toFixed(1));
+      const tMin = Number((25 + tempOffsets[i] * 0.7).toFixed(1));
+      const hMean = Math.min(96, Math.max(40, 76 + humOffsets[i]));
+      const rain = rainValues[i];
+      const code = rain > 15 ? 63 : rain > 3 ? 61 : 2;
+      const mappedDay = mapWmoWeather(code, tMax);
+      return {
+        date: d.toISOString().slice(0, 10),
+        tempMax: tMax,
+        tempMin: tMin,
+        tempMean: Number(((tMax + tMin) / 2).toFixed(1)),
+        humidityMean: hMean,
+        humidityMax: Math.min(99, hMean + 10),
+        humidityMin: Math.max(30, hMean - 14),
+        precipitationMm: rain,
+        windSpeedKmH: rain > 15 ? 26 : 14,
+        uvIndexMax: rain > 15 ? 4.5 : 8.2,
+        weatherCode: code,
+        conditionLabel: mappedDay.label,
+        condition: mappedDay.condition,
+      };
+    });
     return res.json({
       weather: {
         city,
@@ -1103,6 +1696,7 @@ app.post('/api/weather/live', async (req, res) => {
         dataSource: 'Dữ liệu trạm dự phòng cục bộ',
         syncedAt,
         forecast24h: [],
+        forecast7d: fallbackForecast7d,
       },
       alerts: [
         {
@@ -1418,10 +2012,200 @@ Hãy phân tích chính xác nhu cầu sinh lý của loại cây này và trả
   }
 });
 
-// 6. Care Plans CRUD (Cloud SQL)
-app.get('/api/care-plans', async (req, res) => {
+// 5B. Adaptive Plant Care Schedule Recommendation Engine (Growth Journal + Local Weather History via Gemini)
+app.post('/api/gemini/garden-care-schedule', async (req, res) => {
   try {
-    const userId = (req.headers['x-user-id'] as string) || (req.query.userId as string) || 'local_user';
+    const {
+      plantsTelemetry,
+      weatherContext,
+      language = 'vi',
+    } = req.body || {};
+
+    if (!Array.isArray(plantsTelemetry) || plantsTelemetry.length === 0) {
+      return res.status(400).json({ error: 'Vui lòng cung cấp dữ liệu ít nhất 1 cây từ vườn.' });
+    }
+
+    if (!apiKey) {
+      return res.status(400).json({ error: 'GEMINI_API_KEY chưa được cấu hình trên máy chủ.' });
+    }
+
+    const sanitizedPlants = plantsTelemetry.slice(0, 8);
+    const targetLangLabel = CHAT_LANGUAGE_LABELS[String(language)] || CHAT_LANGUAGE_LABELS.vi;
+    const todayIso = new Date().toISOString().slice(0, 10);
+
+    const prompt = `Bạn là Kỹ Sư Nông Nghiệp & Chuyên Gia Tưới Tiêu Chính Xác của Nông Trợ Xanh.
+Ngày tham chiếu hôm nay (ISO): ${todayIso}
+Ngôn ngữ phản hồi bắt buộc: ${targetLangLabel}
+
+Hãy phân tích dữ liệu thực tế từ NHẬT KÝ TĂNG TRƯỞNG của từng cây và LỊCH SỬ THỜI TIẾT CỤC BỘ + DỰ BÁO 7 NGÀY dưới đây để đề xuất LỊCH TƯỚI NƯỚC và LỊCH BÓN PHÂN tối ưu nhất cho từng cây:
+
+1. Lịch sử thời tiết cục bộ & Dự báo 7 ngày:
+${JSON.stringify(weatherContext || {}, null, 2)}
+
+2. Dữ liệu sinh trưởng, độ ẩm đất & lịch sử chăm sóc của từng cây:
+${JSON.stringify(sanitizedPlants, null, 2)}
+
+Quy tắc chuyên môn bắt buộc:
+- Giữ nguyên chính xác "plantId" và "plantName" khớp với danh sách đầu vào.
+- "nextDatesIso" phải là mảng 3 ngày ISO dạng YYYY-MM-DD tính từ ${todayIso} trở đi, phù hợp tần suất đề xuất và tránh tưới thừa nếu dự báo sắp có mưa lớn hoặc độ ẩm cao.
+- Điều chỉnh lượng nước & tần suất dựa vào: tốc độ tăng trưởng chiều cao/số lá, xu hướng sức khỏe (improving/stable/declining), độ ẩm đất hiện tại, nhiệt độ/lượng mưa lịch sử & UV.
+- Lựa chọn công thức phân bón hữu cơ hoặc NPK cân đối phù hợp giai đoạn sinh trưởng (nhiều đạm hơn nếu ra lá chậm; nhiều lân/kali hơn nếu cây chuẩn bị ra hoa/đậu quả; giảm liều nếu cây suy yếu hoặc nắng gắt).
+- Trả về đúng JSON theo responseSchema, không thêm văn bản ngoài JSON.`;
+
+    const response = await generateContentWithRetry({
+      contents: prompt,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            gardenWeatherBrief: { type: Type.STRING },
+            plantSchedules: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  plantId: { type: Type.STRING },
+                  plantName: { type: Type.STRING },
+                  confidenceScore: { type: Type.INTEGER },
+                  growthWeatherDiagnosis: { type: Type.STRING },
+                  wateringSchedule: {
+                    type: Type.OBJECT,
+                    properties: {
+                      frequencyDays: { type: Type.INTEGER },
+                      optimalTimeOfDay: { type: Type.STRING },
+                      recommendedAmount: { type: Type.STRING },
+                      minMoistureThreshold: { type: Type.INTEGER },
+                      maxMoistureThreshold: { type: Type.INTEGER },
+                      nextDatesIso: {
+                        type: Type.ARRAY,
+                        items: { type: Type.STRING },
+                      },
+                      adjustmentReason: { type: Type.STRING },
+                    },
+                    required: [
+                      'frequencyDays',
+                      'optimalTimeOfDay',
+                      'recommendedAmount',
+                      'minMoistureThreshold',
+                      'maxMoistureThreshold',
+                      'nextDatesIso',
+                      'adjustmentReason',
+                    ],
+                  },
+                  fertilizingSchedule: {
+                    type: Type.OBJECT,
+                    properties: {
+                      frequencyDays: { type: Type.INTEGER },
+                      recommendedFormula: { type: Type.STRING },
+                      dosagePerApplication: { type: Type.STRING },
+                      growthStageFocus: { type: Type.STRING },
+                      nextDatesIso: {
+                        type: Type.ARRAY,
+                        items: { type: Type.STRING },
+                      },
+                      adjustmentReason: { type: Type.STRING },
+                    },
+                    required: [
+                      'frequencyDays',
+                      'recommendedFormula',
+                      'dosagePerApplication',
+                      'growthStageFocus',
+                      'nextDatesIso',
+                      'adjustmentReason',
+                    ],
+                  },
+                  careAlerts: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                },
+                required: [
+                  'plantId',
+                  'plantName',
+                  'confidenceScore',
+                  'growthWeatherDiagnosis',
+                  'wateringSchedule',
+                  'fertilizingSchedule',
+                  'careAlerts',
+                ],
+              },
+            },
+          },
+          required: ['gardenWeatherBrief', 'plantSchedules'],
+        },
+      },
+    });
+
+    const parsed = parseGeminiJsonResponse<{
+      gardenWeatherBrief?: string;
+      plantSchedules?: Array<Record<string, any>>;
+    }>(response.text);
+
+    const normalizedSchedules = Array.isArray(parsed?.plantSchedules)
+      ? parsed.plantSchedules.map((item) => ({
+          ...item,
+          confidenceScore: Math.max(40, Math.min(100, Math.round(Number(item?.confidenceScore || 88)))),
+          wateringSchedule: {
+            ...item?.wateringSchedule,
+            frequencyDays: Math.max(1, Math.min(30, Math.round(Number(item?.wateringSchedule?.frequencyDays || 2)))),
+            minMoistureThreshold: Math.max(15, Math.min(75, Math.round(Number(item?.wateringSchedule?.minMoistureThreshold || 45)))),
+            maxMoistureThreshold: Math.max(45, Math.min(95, Math.round(Number(item?.wateringSchedule?.maxMoistureThreshold || 75)))),
+            nextDatesIso: Array.isArray(item?.wateringSchedule?.nextDatesIso)
+              ? item.wateringSchedule.nextDatesIso.slice(0, 5)
+              : [],
+          },
+          fertilizingSchedule: {
+            ...item?.fertilizingSchedule,
+            frequencyDays: Math.max(3, Math.min(90, Math.round(Number(item?.fertilizingSchedule?.frequencyDays || 14)))),
+            nextDatesIso: Array.isArray(item?.fertilizingSchedule?.nextDatesIso)
+              ? item.fertilizingSchedule.nextDatesIso.slice(0, 5)
+              : [],
+          },
+          careAlerts: Array.isArray(item?.careAlerts) ? item.careAlerts.slice(0, 4) : [],
+        }))
+      : [];
+
+    return res.json({
+      gardenWeatherBrief: parsed?.gardenWeatherBrief || '',
+      plantSchedules: normalizedSchedules,
+      generatedAtIso: new Date().toISOString(),
+      model: 'gemini-4-hydrogen',
+    });
+  } catch (error: any) {
+    console.error('Error in /api/gemini/garden-care-schedule:', error);
+    const statusCode = extractGeminiErrorStatus(error);
+    return res.status(statusCode).json({
+      error: error?.message || 'Không thể tạo lịch chăm sóc thích ứng từ Gemini.',
+    });
+  }
+});
+
+// 6. Care Plans CRUD (Cloud SQL - Authenticated & Scope-Isolated)
+const extractAllowedCarePlanFields = (body: any) => ({
+  plantName: typeof body?.plantName === 'string' ? body.plantName.trim().slice(0, 120) : '',
+  scientificName: typeof body?.scientificName === 'string' ? body.scientificName.trim().slice(0, 160) : '',
+  plantCategory: typeof body?.plantCategory === 'string' ? body.plantCategory.trim().slice(0, 40) : 'indoor',
+  location: typeof body?.location === 'string' ? body.location.trim().slice(0, 160) : 'Vườn chính',
+  sunlight: typeof body?.sunlight === 'string' ? body.sunlight.trim().slice(0, 40) : 'partial_sun',
+  environmentNotes: typeof body?.environmentNotes === 'string' ? body.environmentNotes.trim().slice(0, 400) : '',
+  temperatureRange: typeof body?.temperatureRange === 'string' ? body.temperatureRange.trim().slice(0, 60) : '22°C - 32°C',
+  humidityLevel: typeof body?.humidityLevel === 'string' ? body.humidityLevel.trim().slice(0, 60) : '60% - 80%',
+  wateringFrequencyDays: Math.max(1, Math.min(365, Math.round(Number(body?.wateringFrequencyDays) || 3))),
+  fertilizingFrequencyDays: Math.max(1, Math.min(365, Math.round(Number(body?.fertilizingFrequencyDays) || 14))),
+  pruningFrequencyDays: Math.max(1, Math.min(365, Math.round(Number(body?.pruningFrequencyDays) || 30))),
+  pestCheckFrequencyDays: Math.max(1, Math.min(365, Math.round(Number(body?.pestCheckFrequencyDays) || 7))),
+  recommendedWaterAmount: typeof body?.recommendedWaterAmount === 'string' ? body.recommendedWaterAmount.trim().slice(0, 120) : '500ml',
+  recommendedFertilizer: typeof body?.recommendedFertilizer === 'string' ? body.recommendedFertilizer.trim().slice(0, 200) : 'Phân hữu cơ vi sinh',
+  pruningInstructions: typeof body?.pruningInstructions === 'string' ? body.pruningInstructions.trim().slice(0, 300) : 'Tỉa lá già, cành khô yếu',
+  specialCareNotes: typeof body?.specialCareNotes === 'string' ? body.specialCareNotes.trim().slice(0, 400) : '',
+  notificationEnabled: typeof body?.notificationEnabled === 'boolean' ? body.notificationEnabled : true,
+  notificationTime: typeof body?.notificationTime === 'string' && /^\d{2}:\d{2}$/.test(body.notificationTime) ? body.notificationTime : '07:30',
+});
+
+app.get('/api/care-plans', resolveCareScope, async (req: AuthRequest, res) => {
+  try {
+    const userId = req.effectiveUserId || 'current_farmer';
     const plans = await getUserCarePlans(userId);
     return res.json({ plans });
   } catch (error: any) {
@@ -1430,11 +2214,15 @@ app.get('/api/care-plans', async (req, res) => {
   }
 });
 
-app.post('/api/care-plans', async (req, res) => {
+app.post('/api/care-plans', resolveCareScope, async (req: AuthRequest, res) => {
   try {
-    const userId = (req.headers['x-user-id'] as string) || req.body.userId || 'local_user';
+    const userId = req.effectiveUserId || 'current_farmer';
+    const allowed = extractAllowedCarePlanFields(req.body);
+    if (!allowed.plantName) {
+      return res.status(400).json({ error: 'Tên cây trồng là bắt buộc.' });
+    }
     const plan = await createCarePlan({
-      ...req.body,
+      ...allowed,
       userId,
     });
     return res.status(201).json({ plan });
@@ -1444,11 +2232,17 @@ app.post('/api/care-plans', async (req, res) => {
   }
 });
 
-app.put('/api/care-plans/:id', async (req, res) => {
+app.put('/api/care-plans/:id', resolveCareScope, async (req: AuthRequest, res) => {
   try {
-    const planId = parseInt(req.params.id, 10);
-    const userId = (req.headers['x-user-id'] as string) || req.body.userId || 'local_user';
-    const updated = await updateCarePlan(planId, userId, req.body);
+    const planId = Number(req.params.id);
+    if (!Number.isInteger(planId) || planId <= 0) {
+      return res.status(400).json({ error: 'ID kế hoạch không hợp lệ.' });
+    }
+    const userId = req.effectiveUserId || 'current_farmer';
+    const updated = await updateCarePlan(planId, userId, req.body || {});
+    if (!updated) {
+      return res.status(404).json({ error: 'Không tìm thấy kế hoạch thuộc quyền sở hữu của bạn.' });
+    }
     return res.json({ plan: updated });
   } catch (error: any) {
     console.error('Error in PUT /api/care-plans:', error);
@@ -1456,11 +2250,17 @@ app.put('/api/care-plans/:id', async (req, res) => {
   }
 });
 
-app.delete('/api/care-plans/:id', async (req, res) => {
+app.delete('/api/care-plans/:id', resolveCareScope, async (req: AuthRequest, res) => {
   try {
-    const planId = parseInt(req.params.id, 10);
-    const userId = (req.headers['x-user-id'] as string) || (req.query.userId as string) || 'local_user';
+    const planId = Number(req.params.id);
+    if (!Number.isInteger(planId) || planId <= 0) {
+      return res.status(400).json({ error: 'ID kế hoạch không hợp lệ.' });
+    }
+    const userId = req.effectiveUserId || 'current_farmer';
     const deleted = await deleteCarePlan(planId, userId);
+    if (!deleted) {
+      return res.status(404).json({ error: 'Không tìm thấy kế hoạch thuộc quyền sở hữu của bạn.' });
+    }
     return res.json({ success: true, deleted });
   } catch (error: any) {
     console.error('Error in DELETE /api/care-plans:', error);
@@ -1468,10 +2268,10 @@ app.delete('/api/care-plans/:id', async (req, res) => {
   }
 });
 
-// 7. Care Tasks (Cloud SQL)
-app.get('/api/care-tasks', async (req, res) => {
+// 7. Care Tasks (Cloud SQL - Authenticated & Scope-Isolated)
+app.get('/api/care-tasks', resolveCareScope, async (req: AuthRequest, res) => {
   try {
-    const userId = (req.headers['x-user-id'] as string) || (req.query.userId as string) || 'local_user';
+    const userId = req.effectiveUserId || 'current_farmer';
     const tasks = await getUserCareTasks(userId);
     return res.json({ tasks });
   } catch (error: any) {
@@ -1480,12 +2280,18 @@ app.get('/api/care-tasks', async (req, res) => {
   }
 });
 
-app.post('/api/care-tasks/:id/complete', async (req, res) => {
+app.post('/api/care-tasks/:id/complete', resolveCareScope, async (req: AuthRequest, res) => {
   try {
-    const taskId = parseInt(req.params.id, 10);
-    const userId = (req.headers['x-user-id'] as string) || req.body.userId || 'local_user';
-    const { notes } = req.body;
+    const taskId = Number(req.params.id);
+    if (!Number.isInteger(taskId) || taskId <= 0) {
+      return res.status(400).json({ error: 'ID công việc không hợp lệ.' });
+    }
+    const userId = req.effectiveUserId || 'current_farmer';
+    const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim().slice(0, 300) : undefined;
     const result = await completeCareTask(taskId, userId, notes);
+    if (!result) {
+      return res.status(404).json({ error: 'Không tìm thấy công việc thuộc quyền sở hữu của bạn.' });
+    }
     return res.json({ success: true, ...result });
   } catch (error: any) {
     console.error('Error in POST /api/care-tasks/:id/complete:', error);
@@ -1493,16 +2299,387 @@ app.post('/api/care-tasks/:id/complete', async (req, res) => {
   }
 });
 
-// 8. User Sync (Cloud SQL)
-app.post('/api/users/sync', async (req, res) => {
+// 8. User Sync (Cloud SQL - Strictly verified via Firebase ID Token)
+app.post('/api/users/sync', requireAuth, async (req: AuthRequest, res) => {
   try {
-    const { uid, email, displayName } = req.body;
-    if (!uid) return res.status(400).json({ error: 'UID is required' });
-    const user = await getOrCreateUser(uid, email, displayName);
-    return res.json({ user });
+    const verifiedUid = req.user!.uid;
+    const verifiedEmail = req.user!.email || '';
+    const verifiedName =
+      (typeof req.body?.displayName === 'string' && req.body.displayName.trim().slice(0, 100)) ||
+      (typeof req.user!.name === 'string' && req.user!.name.trim().slice(0, 100)) ||
+      '';
+    const user = await getOrCreateUser(verifiedUid, verifiedEmail, verifiedName);
+    await getOrCreateSecurityProfile(verifiedUid);
+    return res.json({ user: { id: user.id, uid: user.uid, displayName: user.displayName } });
   } catch (error: any) {
     console.error('Error in /api/users/sync:', error);
     return res.status(500).json({ error: 'Failed to sync user with Cloud SQL.' });
+  }
+});
+
+// 8B. Security, 2FA (RFC 6238 TOTP), Encrypted Storage Status & GDPR/Decree 13 Compliance API
+app.get('/api/security/status', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const uid = req.user!.uid;
+    const profile = await getOrCreateSecurityProfile(uid);
+    const logs = await getSecurityAuditLogs(uid, 15);
+    let recoveryCodesRemaining = 0;
+    if (profile.recoveryCodeHashes) {
+      try {
+        const parsed = JSON.parse(profile.recoveryCodeHashes);
+        if (Array.isArray(parsed)) recoveryCodesRemaining = parsed.length;
+      } catch {}
+    }
+
+    return res.json({
+      uid,
+      emailVerified: Boolean(req.user!.email_verified),
+      totpEnabled: Boolean(profile.totpEnabled),
+      stepUpRequiredForTx: Boolean(profile.stepUpRequiredForTx),
+      recoveryCodesRemaining,
+      consents: {
+        essential: Boolean(profile.consentEssential),
+        aiDiagnosis: Boolean(profile.consentAiDiagnosis),
+        locationWeather: Boolean(profile.consentLocationWeather),
+        pushAlerts: Boolean(profile.consentPushAlerts),
+        updatedAt: profile.consentUpdatedAt ? profile.consentUpdatedAt.toISOString() : null,
+      },
+      encryption: {
+        serverCipher: 'AES-256-GCM',
+        masterKeyConfigured: isPersistentMasterKeyConfigured(),
+        transportSecurity: 'TLS / HTTPS',
+        oauthTokenPolicy: 'memory-only',
+      },
+      auditLogs: logs.map(l => ({
+        id: l.id,
+        eventType: l.eventType,
+        summary: l.summary,
+        ipHint: l.ipHint,
+        createdAt: l.createdAt ? l.createdAt.toISOString() : null,
+      })),
+    });
+  } catch (error: any) {
+    console.error('Error in GET /api/security/status:', error);
+    return res.status(500).json({ error: 'Không thể tải trạng thái bảo mật tài khoản.' });
+  }
+});
+
+app.post('/api/security/2fa/setup', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const uid = req.user!.uid;
+    const accountLabel = req.user!.email || req.user!.name || uid;
+    const secretBase32 = generateBase32Secret(20);
+    const encryptedPending = encryptSensitiveValue(secretBase32);
+
+    await savePendingTotpSecret(uid, encryptedPending);
+    await appendSecurityAuditLog(
+      uid,
+      '2FA_SETUP_INIT',
+      'Khởi tạo khóa bí mật TOTP mới (được mã hóa AES-256-GCM trước khi lưu)',
+      maskIpHint(req)
+    );
+
+    const issuer = 'NongTroXanhAI';
+    const otpauthUri = `otpauth://totp/${encodeURIComponent(issuer)}:${encodeURIComponent(
+      accountLabel
+    )}?secret=${secretBase32}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
+
+    return res.json({
+      secretBase32,
+      otpauthUri,
+      issuer,
+      accountLabel,
+    });
+  } catch (error: any) {
+    console.error('Error in POST /api/security/2fa/setup:', error);
+    return res.status(500).json({ error: 'Không thể khởi tạo thiết lập 2FA.' });
+  }
+});
+
+app.post('/api/security/2fa/verify-enable', requireAuth, otpRateLimiter, async (req: AuthRequest, res) => {
+  try {
+    const uid = req.user!.uid;
+    const code = String(req.body?.code || '').trim();
+    const profile = await getOrCreateSecurityProfile(uid);
+
+    if (!profile.totpPendingEncryptedSecret) {
+      return res.status(400).json({ error: 'Chưa có phiên khởi tạo 2FA. Vui lòng tạo mã QR mới.' });
+    }
+
+    const secretBase32 = decryptSensitiveValue(profile.totpPendingEncryptedSecret);
+    if (!secretBase32) {
+      return res.status(400).json({ error: 'Khóa thiết lập đã hết hạn. Vui lòng tạo lại mã QR.' });
+    }
+
+    const verification = verifyTotpCode(secretBase32, code);
+    if (!verification.valid || typeof verification.matchedStep !== 'number') {
+      await appendSecurityAuditLog(uid, '2FA_CHALLENGE_FAIL', 'Mã OTP kích hoạt 2FA không khớp', maskIpHint(req));
+      return res.status(400).json({ error: 'Mã xác thực 6 chữ số không chính xác hoặc đã hết hạn.' });
+    }
+
+    const { plaintext, hashes } = generateRecoveryCodes(8);
+    const finalEncryptedSecret = encryptSensitiveValue(secretBase32);
+
+    await activateTotp(uid, finalEncryptedSecret, JSON.stringify(hashes), verification.matchedStep);
+    await appendSecurityAuditLog(
+      uid,
+      '2FA_ENABLED',
+      'Đã kích hoạt xác thực hai yếu tố TOTP và tạo 8 mã khôi phục băm scrypt',
+      maskIpHint(req)
+    );
+
+    return res.json({
+      enabled: true,
+      recoveryCodes: plaintext,
+    });
+  } catch (error: any) {
+    console.error('Error in POST /api/security/2fa/verify-enable:', error);
+    return res.status(500).json({ error: 'Không thể xác minh kích hoạt 2FA.' });
+  }
+});
+
+app.post('/api/security/2fa/challenge', requireAuth, otpRateLimiter, async (req: AuthRequest, res) => {
+  try {
+    const uid = req.user!.uid;
+    const code = String(req.body?.code || '').trim();
+    const action = typeof req.body?.action === 'string' ? req.body.action.slice(0, 64) : 'sensitive_action';
+
+    const profile = await getOrCreateSecurityProfile(uid);
+    if (!profile.totpEnabled || !profile.totpEncryptedSecret) {
+      return res.status(400).json({ error: 'Tài khoản chưa kích hoạt xác thực hai yếu tố 2FA.' });
+    }
+
+    const secretBase32 = decryptSensitiveValue(profile.totpEncryptedSecret);
+    if (!secretBase32) {
+      return res.status(409).json({
+        error: 'Khóa giải mã máy chủ đã xoay vòng. Vui lòng thiết lập lại 2FA trong Trung tâm Bảo mật.',
+      });
+    }
+
+    // 1. Try 6-digit TOTP code
+    const totpCheck = verifyTotpCode(secretBase32, code, profile.lastUsedTotpStep);
+    if (totpCheck.replayed) {
+      await appendSecurityAuditLog(
+        uid,
+        '2FA_REPLAY_BLOCKED',
+        `Chặn sử dụng lại mã OTP trong cùng chu kỳ cho thao tác ${action}`,
+        maskIpHint(req)
+      );
+      return res.status(400).json({ error: 'Mã OTP này vừa được sử dụng. Vui lòng chờ mã 30 giây tiếp theo.' });
+    }
+
+    if (totpCheck.valid && typeof totpCheck.matchedStep === 'number') {
+      await updateLastUsedTotpStep(uid, totpCheck.matchedStep);
+      const { token, expiresAt } = issueStepUpToken(uid, action);
+      await appendSecurityAuditLog(
+        uid,
+        '2FA_CHALLENGE_PASS',
+        `Xác thực 2FA thành công cho thao tác: ${action}`,
+        maskIpHint(req)
+      );
+      return res.json({ verified: true, stepUpToken: token, expiresAt, usedRecoveryCode: false });
+    }
+
+    // 2. Fallback: try single-use backup recovery code
+    let storedHashes: string[] = [];
+    if (profile.recoveryCodeHashes) {
+      try {
+        const parsed = JSON.parse(profile.recoveryCodeHashes);
+        if (Array.isArray(parsed)) storedHashes = parsed;
+      } catch {}
+    }
+
+    const recoveryCheck = verifyAndConsumeRecoveryCode(code, storedHashes);
+    if (recoveryCheck.valid) {
+      await updateRecoveryCodeHashes(uid, JSON.stringify(recoveryCheck.remainingHashes));
+      const { token, expiresAt } = issueStepUpToken(uid, action);
+      await appendSecurityAuditLog(
+        uid,
+        '2FA_RECOVERY_USED',
+        `Đã sử dụng 1 mã dự phòng cho thao tác: ${action} (còn ${recoveryCheck.remainingHashes.length} mã)`,
+        maskIpHint(req)
+      );
+      return res.json({
+        verified: true,
+        stepUpToken: token,
+        expiresAt,
+        usedRecoveryCode: true,
+        recoveryCodesRemaining: recoveryCheck.remainingHashes.length,
+      });
+    }
+
+    await appendSecurityAuditLog(
+      uid,
+      '2FA_CHALLENGE_FAIL',
+      `Nhập sai mã xác thực 2FA khi thực hiện: ${action}`,
+      maskIpHint(req)
+    );
+    return res.status(401).json({ error: 'Mã xác thực 2FA hoặc mã khôi phục không đúng.' });
+  } catch (error: any) {
+    console.error('Error in POST /api/security/2fa/challenge:', error);
+    return res.status(500).json({ error: 'Không thể xác thực mã 2FA.' });
+  }
+});
+
+app.post('/api/security/2fa/disable', requireAuth, otpRateLimiter, async (req: AuthRequest, res) => {
+  try {
+    const uid = req.user!.uid;
+    const code = String(req.body?.code || '').trim();
+    const profile = await getOrCreateSecurityProfile(uid);
+
+    if (!profile.totpEnabled) {
+      return res.json({ enabled: false });
+    }
+
+    const secretBase32 = decryptSensitiveValue(profile.totpEncryptedSecret);
+    let verified = false;
+
+    if (secretBase32) {
+      const check = verifyTotpCode(secretBase32, code, profile.lastUsedTotpStep);
+      if (check.valid) verified = true;
+    }
+
+    if (!verified && profile.recoveryCodeHashes) {
+      try {
+        const hashes = JSON.parse(profile.recoveryCodeHashes);
+        if (Array.isArray(hashes)) {
+          const rec = verifyAndConsumeRecoveryCode(code, hashes);
+          if (rec.valid) verified = true;
+        }
+      } catch {}
+    }
+
+    if (!verified) {
+      await appendSecurityAuditLog(uid, '2FA_CHALLENGE_FAIL', 'Yêu cầu tắt 2FA bị từ chối do sai mã', maskIpHint(req));
+      return res.status(401).json({ error: 'Cần nhập mã OTP 2FA hoặc mã khôi phục hợp lệ để tắt 2FA.' });
+    }
+
+    await disableTotp(uid);
+    await appendSecurityAuditLog(uid, '2FA_DISABLED', 'Người dùng đã tắt xác thực hai yếu tố 2FA', maskIpHint(req));
+    return res.json({ enabled: false });
+  } catch (error: any) {
+    console.error('Error in POST /api/security/2fa/disable:', error);
+    return res.status(500).json({ error: 'Không thể tắt 2FA.' });
+  }
+});
+
+app.post('/api/security/preferences', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const uid = req.user!.uid;
+    const {
+      consentAiDiagnosis,
+      consentLocationWeather,
+      consentPushAlerts,
+      stepUpRequiredForTx,
+    } = req.body || {};
+
+    const updated = await updateSecurityPreferences(uid, {
+      ...(typeof consentAiDiagnosis === 'boolean' ? { consentAiDiagnosis } : {}),
+      ...(typeof consentLocationWeather === 'boolean' ? { consentLocationWeather } : {}),
+      ...(typeof consentPushAlerts === 'boolean' ? { consentPushAlerts } : {}),
+      ...(typeof stepUpRequiredForTx === 'boolean' ? { stepUpRequiredForTx } : {}),
+    });
+
+    await appendSecurityAuditLog(
+      uid,
+      'CONSENT_UPDATED',
+      'Cập nhật tùy chọn bảo mật & sự đồng ý xử lý dữ liệu (GDPR / NĐ 13)',
+      maskIpHint(req)
+    );
+
+    return res.json({
+      stepUpRequiredForTx: Boolean(updated.stepUpRequiredForTx),
+      consents: {
+        essential: Boolean(updated.consentEssential),
+        aiDiagnosis: Boolean(updated.consentAiDiagnosis),
+        locationWeather: Boolean(updated.consentLocationWeather),
+        pushAlerts: Boolean(updated.consentPushAlerts),
+        updatedAt: updated.consentUpdatedAt ? updated.consentUpdatedAt.toISOString() : null,
+      },
+    });
+  } catch (error: any) {
+    console.error('Error in POST /api/security/preferences:', error);
+    return res.status(500).json({ error: 'Không thể cập nhật tùy chọn bảo mật.' });
+  }
+});
+
+app.get('/api/security/export', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const uid = req.user!.uid;
+    const profile = await getOrCreateSecurityProfile(uid);
+
+    if (profile.totpEnabled) {
+      const stepUpToken = String(req.headers['x-security-stepup'] || '');
+      if (!verifyStepUpToken(stepUpToken, uid, 'export_data')) {
+        return res.status(403).json({ error: 'Yêu cầu xác thực 2FA trước khi xuất dữ liệu cá nhân.' });
+      }
+    }
+
+    const [plans, tasks, logs] = await Promise.all([
+      getUserCarePlans(uid),
+      getUserCareTasks(uid),
+      getSecurityAuditLogs(uid, 50),
+    ]);
+
+    await appendSecurityAuditLog(
+      uid,
+      'DATA_EXPORTED',
+      'Xuất gói dữ liệu cá nhân theo quyền truy cập & di chuyển dữ liệu',
+      maskIpHint(req)
+    );
+
+    return res.json({
+      exportedAt: new Date().toISOString(),
+      uid,
+      email: req.user!.email || null,
+      securityPreferences: {
+        totpEnabled: profile.totpEnabled,
+        stepUpRequiredForTx: profile.stepUpRequiredForTx,
+        consents: {
+          essential: profile.consentEssential,
+          aiDiagnosis: profile.consentAiDiagnosis,
+          locationWeather: profile.consentLocationWeather,
+          pushAlerts: profile.consentPushAlerts,
+          updatedAt: profile.consentUpdatedAt,
+        },
+      },
+      carePlans: plans,
+      careTasks: tasks,
+      securityAuditLogs: logs,
+    });
+  } catch (error: any) {
+    console.error('Error in GET /api/security/export:', error);
+    return res.status(500).json({ error: 'Không thể xuất dữ liệu từ máy chủ.' });
+  }
+});
+
+app.post('/api/security/erase', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const uid = req.user!.uid;
+    const profile = await getOrCreateSecurityProfile(uid);
+
+    if (profile.totpEnabled) {
+      const stepUpToken = String(req.headers['x-security-stepup'] || req.body?.stepUpToken || '');
+      if (!verifyStepUpToken(stepUpToken, uid, 'erase_data')) {
+        return res.status(403).json({ error: 'Yêu cầu xác thực 2FA trước khi xóa vĩnh viễn dữ liệu.' });
+      }
+    }
+
+    await eraseAllUserCloudSqlData(uid);
+
+    const endpoint = typeof req.body?.pushEndpoint === 'string' ? req.body.pushEndpoint : null;
+    if (endpoint && pushSubscriptions.has(endpoint)) {
+      pushSubscriptions.delete(endpoint);
+    }
+
+    return res.json({
+      erased: true,
+      uid,
+      erasedAt: new Date().toISOString(),
+    });
+  } catch (error: any) {
+    console.error('Error in POST /api/security/erase:', error);
+    return res.status(500).json({ error: 'Không thể hoàn tất xóa dữ liệu máy chủ.' });
   }
 });
 
@@ -1673,35 +2850,44 @@ app.post('/api/push/sync-schedules', (req, res) => {
   return res.json({ success: true });
 });
 
-app.post('/api/push/send', async (req, res) => {
+app.post('/api/push/send', pushRateLimiter, async (req, res) => {
   const { endpoint, payload } = req.body || {};
-  if (!payload || !payload.title) {
+  if (!payload || typeof payload.title !== 'string' || !payload.title.trim()) {
     return res.status(400).json({ error: 'Missing push notification payload.' });
   }
-
-  const targets: StoredPushRecord[] = endpoint
-    ? ([pushSubscriptions.get(endpoint)].filter(Boolean) as StoredPushRecord[])
-    : Array.from(pushSubscriptions.values());
-
-  if (targets.length === 0) {
-    return res.json({ delivered: 0, message: 'No active Web Push subscriptions registered.' });
+  if (!endpoint || typeof endpoint !== 'string') {
+    return res.status(400).json({ error: 'Targeted push endpoint is required.' });
   }
 
-  let delivered = 0;
-  const serializedPayload = JSON.stringify(payload);
+  const record = pushSubscriptions.get(endpoint);
+  if (!record) {
+    return res.json({ delivered: 0, message: 'No matching Web Push subscription registered.' });
+  }
 
-  await Promise.all(
-    targets.map(async record => {
-      try {
-        await webpush.sendNotification(record.subscription, serializedPayload);
-        delivered += 1;
-      } catch (err: any) {
-        if (err?.statusCode === 404 || err?.statusCode === 410) {
-          pushSubscriptions.delete(record.subscription.endpoint);
-        }
-      }
-    })
-  );
+  const safeUrl =
+    typeof payload.url === 'string' && payload.url.startsWith('/') && !payload.url.startsWith('//')
+      ? payload.url.slice(0, 200)
+      : '/';
+
+  const sanitizedPayload = {
+    category: typeof payload.category === 'string' ? payload.category.slice(0, 32) : 'general',
+    title: payload.title.trim().slice(0, 140),
+    body: typeof payload.body === 'string' ? payload.body.trim().slice(0, 400) : '',
+    tag: typeof payload.tag === 'string' ? payload.tag.slice(0, 80) : undefined,
+    targetTab: typeof payload.targetTab === 'string' ? payload.targetTab.slice(0, 40) : undefined,
+    url: safeUrl,
+    level: typeof payload.level === 'string' ? payload.level.slice(0, 20) : 'info',
+  };
+
+  let delivered = 0;
+  try {
+    await webpush.sendNotification(record.subscription, JSON.stringify(sanitizedPayload));
+    delivered = 1;
+  } catch (err: any) {
+    if (err?.statusCode === 404 || err?.statusCode === 410) {
+      pushSubscriptions.delete(record.subscription.endpoint);
+    }
+  }
 
   return res.json({ delivered });
 });

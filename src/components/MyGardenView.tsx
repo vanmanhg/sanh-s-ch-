@@ -24,12 +24,15 @@ import {
   Image as ImageIcon,
   Stethoscope,
   BookOpenText,
-  QrCode
+  QrCode,
+  CalendarClock
 } from 'lucide-react';
 import { PlantReportPdfModal } from './PlantReportPdfModal';
 import { ShareJournalModal } from './ShareJournalModal';
 import { PlantQrLabelModal } from './PlantQrLabelModal';
 import { QrPlantScannerModal } from './QrPlantScannerModal';
+import { SoilMoistureHistoryChart } from './SoilMoistureHistoryChart';
+import { GardenGeminiScheduleModal } from './GardenGeminiScheduleModal';
 
 interface MyGardenViewProps {
   onGoToIdentify: () => void;
@@ -46,7 +49,7 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
   onAskExpert,
   onOpenJournal
 }) => {
-  const { plants, waterPlant, fertilizePlant, deletePlant, addGrowthEntry, updateSoilMoisture, t } = useApp();
+  const { plants, waterPlant, fertilizePlant, deletePlant, addGrowthEntry, updateSoilMoisture, t, localeTag } = useApp();
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [selectedPlantId, setSelectedPlantId] = useState<string | null>(null);
   const selectedPlant = plants.find(p => p.id === selectedPlantId) || null;
@@ -54,6 +57,7 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
   const [selectedPlantForReport, setSelectedPlantForReport] = useState<Plant | null>(null);
   const [selectedPlantForShare, setSelectedPlantForShare] = useState<Plant | null>(null);
   const [qrLabelInitialPlantId, setQrLabelInitialPlantId] = useState<string | null | undefined>(undefined);
+  const [scheduleModalPlantId, setScheduleModalPlantId] = useState<string | null | undefined>(undefined);
   const [showQrScanner, setShowQrScanner] = useState<boolean>(false);
   const [showAddLogModal, setShowAddLogModal] = useState<boolean>(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -79,7 +83,7 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
 
   const handleWaterAll = () => {
     plantsNeedingWater.forEach(p => {
-      waterPlant(p.id, 'Tưới nước đồng loạt');
+      waterPlant(p.id, t('mygBatchWaterNote'));
     });
   };
 
@@ -134,7 +138,7 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
       leafCount: Number(newLeafCount),
       healthScore: Number(newHealthScore),
       photoUrl: newGrowthPhoto || undefined,
-      notes: newGrowthNotes || 'Cập nhật chỉ số sinh trưởng định kỳ'
+      notes: newGrowthNotes || t('mygPeriodicGrowthNote')
     });
     setShowAddLogModal(false);
     setNewGrowthNotes('');
@@ -225,6 +229,15 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
               </button>
 
               <button
+                onClick={() => setScheduleModalPlantId(null)}
+                className="flex items-center gap-1.5 px-3 py-2 border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold rounded-xl hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                title={t('gardenGeminiTitle')}
+              >
+                <CalendarClock className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                <span>{t('gardenGeminiNavBtn')}</span>
+              </button>
+
+              <button
                 onClick={() => setSelectedPlantForReport(plants[0])}
                 className="flex items-center gap-1.5 px-3 py-2 border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 text-xs font-semibold rounded-xl hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
               >
@@ -277,6 +290,14 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
         ))}
       </div>
 
+      {/* Soil Moisture History (Recharts 7-Day Trend) */}
+      {filteredPlants.length > 0 && (
+        <SoilMoistureHistoryChart
+          plants={filteredPlants}
+          onSelectPlant={(p) => setSelectedPlant(p)}
+        />
+      )}
+
       {/* Plants Grid */}
       {filteredPlants.length === 0 ? (
         <div className="bg-white dark:bg-zinc-900 rounded-3xl p-12 text-center border border-dashed border-zinc-300 dark:border-zinc-700">
@@ -316,17 +337,17 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
                     />
                     <div className="absolute top-2 left-2 flex gap-1">
                       <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-black/60 text-white backdrop-blur-xs">
-                        {plant.location || 'Vườn nhà'}
+                        {plant.location || t('mygDefaultLocation')}
                       </span>
                       <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-emerald-600/90 text-white backdrop-blur-xs">
-                        {plant.healthScore || 90}% Khỏe
+                        {t('mygHealthBadge', { score: plant.healthScore || 90 })}
                       </span>
                     </div>
 
                     {isDueToday && (
                       <div className="absolute top-2 right-2 px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-rose-500 text-white shadow-md animate-pulse flex items-center gap-1">
                         <Droplets className="w-3.5 h-3.5" />
-                        Cần tưới ngay
+                        {t('mygWaterNowBadge')}
                       </div>
                     )}
                   </div>
@@ -346,11 +367,11 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
                     <div className="grid grid-cols-2 gap-2 text-xs bg-zinc-50 dark:bg-zinc-800/60 p-2.5 rounded-xl text-zinc-600 dark:text-zinc-300">
                       <div className="flex items-center gap-1.5">
                         <Droplets className="w-3.5 h-3.5 text-sky-500 shrink-0" />
-                        <span className="truncate">Tưới {plant.wateringFrequencyDays} ngày/lần</span>
+                        <span className="truncate">{t('mygWaterFreq', { days: plant.wateringFrequencyDays })}</span>
                       </div>
                       <div className="flex items-center gap-1.5">
                         <Sun className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                        <span className="truncate">Nắng {plant.sunlight === 'full_sun' ? 'trực tiếp' : 'bán phần'}</span>
+                        <span className="truncate">{plant.sunlight === 'full_sun' ? t('mygSunFull') : t('mygSunPartial')}</span>
                       </div>
                     </div>
 
@@ -359,7 +380,7 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
                       <div className="flex items-center justify-between text-[11px]">
                         <span className="text-zinc-500 flex items-center gap-1">
                           <Droplets className="w-3 h-3 text-sky-500" />
-                          Độ ẩm đất:
+                          {t('mygSoilMoistureLabel')}
                         </span>
                         <span
                           className={`font-bold ${
@@ -370,8 +391,8 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
                         >
                           {plant.soilMoisturePercent || 50}%{' '}
                           {(plant.soilMoisturePercent || 50) <= (plant.minMoistureThreshold || 45)
-                            ? '(Cần tưới)'
-                            : '(Tối ưu)'}
+                            ? t('mygMoistureNeedsWater')
+                            : t('mygMoistureOptimal')}
                         </span>
                       </div>
                       <div className="w-full bg-zinc-200 dark:bg-zinc-700 h-1.5 rounded-full overflow-hidden">
@@ -388,9 +409,9 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
 
                     {/* Progress / Status */}
                     <div className="text-[11px] text-zinc-500 flex items-center justify-between">
-                      <span>Lần tưới gần nhất:</span>
+                      <span>{t('mygLastWateredLabel')}</span>
                       <span className="font-semibold text-zinc-700 dark:text-zinc-300">
-                        {new Date(plant.lastWatered).toLocaleDateString('vi-VN')}
+                        {new Date(plant.lastWatered).toLocaleDateString(localeTag)}
                       </span>
                     </div>
                   </div>
@@ -410,7 +431,7 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
                     }`}
                   >
                     <Droplets className="w-3.5 h-3.5" />
-                    <span>{isDueToday ? 'Tưới Ngay' : 'Đã Tưới'}</span>
+                    <span>{isDueToday ? t('mygWaterNowBtn') : t('mygWateredBtn')}</span>
                   </button>
 
                   <button
@@ -419,9 +440,9 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
                       fertilizePlant(plant.id);
                     }}
                     className="py-1.5 px-3 rounded-xl bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 font-bold text-xs hover:bg-emerald-200 transition-colors cursor-pointer"
-                    title="Ghi chép bón phân"
+                    title={t('mygLogFertilizeTitle')}
                   >
-                    Bón Phân
+                    {t('mygFertilizeBtn')}
                   </button>
 
                   {onLaunchAR && (
@@ -431,11 +452,22 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
                         onLaunchAR(plant.name);
                       }}
                       className="p-1.5 rounded-lg text-purple-600 dark:text-purple-400 hover:bg-purple-50 dark:hover:bg-purple-950/40 cursor-pointer"
-                      title="Ướm thử cây này vào không gian vườn thực tế (AR 3D)"
+                      title={t('mygArTryTip')}
                     >
                       <Camera className="w-4 h-4" />
                     </button>
                   )}
+
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setScheduleModalPlantId(plant.id);
+                    }}
+                    className="p-1.5 rounded-lg text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 cursor-pointer"
+                    title={t('gardenGeminiPerPlantTip')}
+                  >
+                    <CalendarClock className="w-4 h-4" />
+                  </button>
 
                   <button
                     onClick={(e) => {
@@ -454,7 +486,7 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
                       setSelectedPlantForShare(plant);
                     }}
                     className="p-1.5 rounded-lg text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 cursor-pointer"
-                    title="Chia sẻ thẻ ảnh nhật ký tăng trưởng"
+                    title={t('mygShareCardTip')}
                   >
                     <Share2 className="w-4 h-4" />
                   </button>
@@ -465,7 +497,7 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
                       setSelectedPlant(plant);
                     }}
                     className="p-1.5 text-zinc-400 hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer"
-                    title="Xem chi tiết nhật ký"
+                    title={t('mygViewDetailTip')}
                   >
                     <ChevronRight className="w-4 h-4" />
                   </button>
@@ -499,6 +531,14 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
                   <p className="text-xs italic opacity-90">{selectedPlant.scientificName}</p>
                 </div>
                 <div className="flex flex-wrap gap-1.5 sm:gap-2">
+                  <button
+                    onClick={() => setScheduleModalPlantId(selectedPlant.id)}
+                    className="px-3 py-2 bg-emerald-50 text-emerald-900 dark:bg-emerald-950/90 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700 rounded-xl text-xs font-bold flex items-center gap-1 shadow-md hover:bg-emerald-100 cursor-pointer"
+                    title={t('gardenGeminiPerPlantTip')}
+                  >
+                    <CalendarClock className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    <span>{t('gardenGeminiOptimizeBtn')}</span>
+                  </button>
                   {onLaunchAR && (
                     <button
                       onClick={() => {
@@ -506,10 +546,10 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
                         onLaunchAR(selectedPlant.name);
                       }}
                       className="px-3 py-2 bg-purple-600 text-white rounded-xl text-xs font-bold flex items-center gap-1 shadow-md hover:bg-purple-700 cursor-pointer"
-                      title="Ướm thử cây này vào không gian sân vườn thực tế (AR)"
+                      title={t('mygArModalTip')}
                     >
                       <Camera className="w-4 h-4" />
-                      <span>Ướm Thử AR</span>
+                      <span>{t('mygArTryBtn')}</span>
                     </button>
                   )}
                   <button
@@ -523,24 +563,24 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
                   <button
                     onClick={() => setSelectedPlantForReport(selectedPlant)}
                     className="px-3 py-2 bg-white text-emerald-900 rounded-xl text-xs font-bold flex items-center gap-1 shadow-md hover:bg-emerald-50 cursor-pointer"
-                    title="Xuất hồ sơ sinh trưởng và lịch tưới dạng PDF"
+                    title={t('mygPdfTip')}
                   >
                     <FileText className="w-4 h-4 text-emerald-600" />
-                    <span>Xuất PDF</span>
+                    <span>{t('mygPdfBtn')}</span>
                   </button>
                   <button
                     onClick={() => waterPlant(selectedPlant.id)}
                     className="px-3 py-2 bg-sky-500 text-white rounded-xl text-xs font-bold flex items-center gap-1 shadow-md hover:bg-sky-600 cursor-pointer"
                   >
                     <Droplets className="w-4 h-4" />
-                    Tưới Nước
+                    {t('mygWaterBtn')}
                   </button>
                   <button
                     onClick={() => fertilizePlant(selectedPlant.id)}
                     className="px-3 py-2 bg-emerald-600 text-white rounded-xl text-xs font-bold flex items-center gap-1 shadow-md hover:bg-emerald-700 cursor-pointer"
                   >
                     <Sparkles className="w-4 h-4" />
-                    Bón Phân
+                    {t('mygFertilizeBtn')}
                   </button>
                 </div>
               </div>
@@ -551,22 +591,22 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
               {/* Care Metrics Pills */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 <div className="p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-800 text-xs">
-                  <span className="text-zinc-500 block text-[10px]">Tần suất tưới</span>
-                  <strong className="text-zinc-800 dark:text-zinc-200">{selectedPlant.wateringFrequencyDays} ngày / lần</strong>
+                  <span className="text-zinc-500 block text-[10px]">{t('mygDetailWaterFreqLabel')}</span>
+                  <strong className="text-zinc-800 dark:text-zinc-200 tabular-nums">{t('mygDaysPerTime', { days: selectedPlant.wateringFrequencyDays })}</strong>
                 </div>
                 <div className="p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-800 text-xs">
-                  <span className="text-zinc-500 block text-[10px]">Ánh sáng</span>
+                  <span className="text-zinc-500 block text-[10px]">{t('mygDetailFertFreqLabel')}</span>
+                  <strong className="text-zinc-800 dark:text-zinc-200 tabular-nums">{t('mygDaysPerTime', { days: selectedPlant.fertilizingFrequencyDays || 14 })}</strong>
+                </div>
+                <div className="p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-800 text-xs">
+                  <span className="text-zinc-500 block text-[10px]">{t('mygDetailSunLabel')}</span>
                   <strong className="text-zinc-800 dark:text-zinc-200">
-                    {selectedPlant.sunlight === 'full_sun' ? 'Nắng toàn phần' : 'Bóng râm mát'}
+                    {selectedPlant.sunlight === 'full_sun' ? t('mygSunFullDetail') : t('mygSunPartialDetail')}
                   </strong>
                 </div>
                 <div className="p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-800 text-xs">
-                  <span className="text-zinc-500 block text-[10px]">Độ khó</span>
-                  <strong className="text-zinc-800 dark:text-zinc-200 capitalize">{selectedPlant.difficulty}</strong>
-                </div>
-                <div className="p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-800 text-xs">
-                  <span className="text-zinc-500 block text-[10px]">Chỉ số sức khỏe</span>
-                  <strong className="text-emerald-600 dark:text-emerald-400">{selectedPlant.healthScore}% Tốt</strong>
+                  <span className="text-zinc-500 block text-[10px]">{t('mygDetailHealthLabel')}</span>
+                  <strong className="text-emerald-600 dark:text-emerald-400 tabular-nums">{t('mygHealthGood', { score: selectedPlant.healthScore })}</strong>
                 </div>
               </div>
 
@@ -577,10 +617,10 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
                     <Droplets className="w-5 h-5 text-sky-600" />
                     <div>
                       <h4 className="font-extrabold text-xs sm:text-sm text-sky-950 dark:text-sky-100">
-                        Giám Sát Độ Ẩm Đất Canh Tác (Soil Moisture Sensor)
+                        {t('mygSensorTitle')}
                       </h4>
                       <p className="text-[11px] text-sky-800 dark:text-sky-300">
-                        Ngưỡng chuẩn của cây: {selectedPlant.minMoistureThreshold || 45}% - {selectedPlant.maxMoistureThreshold || 75}%
+                        {t('mygSensorRange', { min: selectedPlant.minMoistureThreshold || 45, max: selectedPlant.maxMoistureThreshold || 75 })}
                       </p>
                     </div>
                   </div>
@@ -595,9 +635,9 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
 
                 <div className="space-y-1">
                   <div className="flex justify-between text-[11px] text-zinc-500">
-                    <span>Khô hạn (&lt;30%)</span>
-                    <span className="text-emerald-700 font-bold">Thích hợp (50-70%)</span>
-                    <span>Ngập úng (&gt;85%)</span>
+                    <span>{t('mygSensorDry')}</span>
+                    <span className="text-emerald-700 font-bold">{t('mygSensorIdeal')}</span>
+                    <span>{t('mygSensorFlooded')}</span>
                   </div>
                   <input
                     type="range"
@@ -612,15 +652,20 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
                     className="w-full accent-sky-600 cursor-pointer"
                   />
                   <div className="flex justify-between items-center text-[10px] text-zinc-400">
-                    <span>Kéo thanh trượt để cập nhật chỉ số đo đất thực tế</span>
-                    <span className="text-sky-600 font-semibold">Tự động cảnh báo tưới khi &le;{selectedPlant.minMoistureThreshold || 45}%</span>
+                    <span>{t('mygSensorSliderHint')}</span>
+                    <span className="text-sky-600 font-semibold">{t('mygSensorAutoWarn', { min: selectedPlant.minMoistureThreshold || 45 })}</span>
                   </div>
                 </div>
+
+                <SoilMoistureHistoryChart
+                  plants={[selectedPlant]}
+                  compactSinglePlant={selectedPlant}
+                />
               </div>
 
               {selectedPlant.notes && (
                 <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 rounded-xl text-xs text-emerald-900 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-900/50">
-                  <strong>Ghi chú chăm sóc:</strong> {selectedPlant.notes}
+                  <strong>{t('mygCareNotesLabel')}</strong> {selectedPlant.notes}
                 </div>
               )}
 
@@ -630,7 +675,7 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
                   <div className="flex items-center gap-2">
                     <TrendingUp className="w-5 h-5 text-emerald-600" />
                     <h4 className="font-bold text-sm text-zinc-900 dark:text-zinc-100">
-                      Trình Phân Tích & Nhật Ký Tăng Trưởng
+                      {t('mygGrowthAnalyticsTitle')}
                     </h4>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -650,17 +695,17 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
                     <button
                       onClick={() => setSelectedPlantForShare(selectedPlant)}
                       className="px-2.5 py-1.5 rounded-lg border border-emerald-600 text-emerald-700 dark:text-emerald-300 dark:border-emerald-700 text-xs font-bold hover:bg-emerald-50 dark:hover:bg-emerald-950/40 flex items-center gap-1 cursor-pointer"
-                      title="Chia sẻ thẻ ảnh nhật ký tăng trưởng lên cộng đồng hoặc mạng xã hội"
+                      title={t('mygShareJournalTip')}
                     >
                       <Share2 className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>Chia Sẻ Nhật Ký</span>
+                      <span>{t('mygShareJournalBtn')}</span>
                     </button>
                     <button
                       onClick={() => setShowAddLogModal(true)}
                       className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 flex items-center gap-1 cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      Ghi Số Liệu Hôm Nay
+                      {t('mygLogTodayBtn')}
                     </button>
                   </div>
                 </div>
@@ -668,8 +713,8 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
                 {/* Growth Visual progression */}
                 <div className="bg-white dark:bg-zinc-900 p-3 rounded-xl border border-zinc-200 dark:border-zinc-800 space-y-2">
                   <div className="text-xs text-zinc-500 flex justify-between">
-                    <span>Chiều cao phát triển qua các mốc đo:</span>
-                    <span className="text-emerald-600 font-semibold">Tăng trưởng ổn định</span>
+                    <span>{t('mygHeightProgression')}</span>
+                    <span className="text-emerald-600 font-semibold">{t('mygSteadyGrowth')}</span>
                   </div>
                   <div className="flex items-end gap-3 h-28 pt-4 pb-2 px-2 border-b border-zinc-100 dark:border-zinc-800">
                     {selectedPlant.growthHistory.map((g, idx) => {
@@ -685,21 +730,21 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
                             className="w-full max-w-[28px] rounded-t-md bg-gradient-to-t from-emerald-600 to-teal-400 transition-all"
                           />
                           <span className="text-[9px] text-zinc-400 truncate max-w-[45px]">
-                            {new Date(g.date).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' })}
+                            {new Date(g.date).toLocaleDateString(localeTag, { day: '2-digit', month: '2-digit' })}
                           </span>
                         </div>
                       );
                     })}
                   </div>
                   <p className="text-[11px] text-zinc-500 italic">
-                    AI Đánh giá: Cây đang trong chu kỳ phân hóa chồi lá tích cực, mức hấp thụ phân bón đạt 94%.
+                    {t('mygAiEvalText')}
                   </p>
                 </div>
 
                 {/* Milestone Entries Timeline with Photos */}
                 <div className="space-y-2 pt-1">
                   <div className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                    Các Mốc Nhật Ký Đã Lưu ({selectedPlant.growthHistory.length})
+                    {t('mygSavedMilestonesTitle', { count: selectedPlant.growthHistory.length })}
                   </div>
                   <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
                     {[...selectedPlant.growthHistory].reverse().map((entry, idx) => (
@@ -710,7 +755,7 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
                         {entry.photoUrl && (
                           <img
                             src={entry.photoUrl}
-                            alt={`Mốc ${new Date(entry.date).toLocaleDateString('vi-VN')}`}
+                            alt={t('mygMilestoneAlt', { date: new Date(entry.date).toLocaleDateString(localeTag) })}
                             referrerPolicy="no-referrer"
                             className="w-12 h-12 rounded-lg object-cover border border-zinc-200 dark:border-zinc-700 shrink-0"
                           />
@@ -718,14 +763,14 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-bold text-zinc-800 dark:text-zinc-200">
-                              {new Date(entry.date).toLocaleDateString('vi-VN')}
+                              {new Date(entry.date).toLocaleDateString(localeTag)}
                             </span>
                             <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                              {entry.heightCm}cm · {entry.leafCount} lá · {entry.healthScore}%
+                              {t('mygMilestoneMetrics', { height: entry.heightCm, leaves: entry.leafCount, health: entry.healthScore })}
                             </span>
                           </div>
                           <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
-                            {entry.notes || 'Sinh trưởng ổn định'}
+                            {entry.notes || t('mygSteadyGrowth')}
                           </p>
                         </div>
                       </div>
@@ -738,7 +783,7 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
               <div className="space-y-2">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-zinc-700 dark:text-zinc-300">
                   <History className="w-4 h-4 text-zinc-500" />
-                  <span>Lịch Sử Tưới Nước & Bón Phân Gần Nhất</span>
+                  <span>{t('mygRecentCareLogsTitle')}</span>
                 </div>
                 <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
                   {selectedPlant.careLogs.map((log, index) => (
@@ -751,12 +796,12 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
                         {log.type === 'fertilize' && <Sparkles className="w-3.5 h-3.5 text-emerald-500" />}
                         {log.type === 'prune' && <Activity className="w-3.5 h-3.5 text-amber-500" />}
                         <span className="font-semibold text-zinc-800 dark:text-zinc-200">
-                          {log.type === 'water' ? 'Tưới nước' : log.type === 'fertilize' ? 'Bón phân' : 'Chăm sóc'}
+                          {log.type === 'water' ? t('mygLogWater') : log.type === 'fertilize' ? t('mygLogFertilize') : t('mygLogCare')}
                         </span>
-                        <span className="text-zinc-500 text-[11px]">({log.notes || 'Đầy đủ'})</span>
+                        <span className="text-zinc-500 text-[11px]">({log.notes || t('mygLogDefaultNote')})</span>
                       </div>
                       <span className="text-[10px] text-zinc-400">
-                        {new Date(log.date).toLocaleDateString('vi-VN')}
+                        {new Date(log.date).toLocaleDateString(localeTag)}
                       </span>
                     </div>
                   ))}
@@ -769,7 +814,7 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
               <div className="flex items-center gap-3">
                 {confirmDeleteId === selectedPlant.id ? (
                   <div className="flex items-center gap-2">
-                    <span className="text-xs text-rose-600 font-bold">Xóa cây này?</span>
+                    <span className="text-xs text-rose-600 font-bold">{t('mygDeleteConfirmQuestion')}</span>
                     <button
                       onClick={() => {
                         deletePlant(selectedPlant.id);
@@ -778,13 +823,13 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
                       }}
                       className="px-2.5 py-1 bg-rose-600 text-white rounded-lg text-xs font-bold cursor-pointer"
                     >
-                      Xác nhận xóa
+                      {t('mygDeleteConfirmBtn')}
                     </button>
                     <button
                       onClick={() => setConfirmDeleteId(null)}
                       className="px-2 py-1 bg-zinc-200 dark:bg-zinc-700 text-zinc-700 dark:text-zinc-200 rounded-lg text-xs font-semibold cursor-pointer"
                     >
-                      Hủy
+                      {t('svcCancel')}
                     </button>
                   </div>
                 ) : (
@@ -793,7 +838,7 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
                     className="text-xs text-rose-600 hover:text-rose-700 flex items-center gap-1 font-semibold cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
-                    Xóa cây này
+                    {t('mygDeleteBtn')}
                   </button>
                 )}
 
@@ -807,7 +852,7 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
                     className="text-xs text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 font-bold cursor-pointer"
                   >
                     <Stethoscope className="w-4 h-4" />
-                    Hỏi Chuyên Gia Về Cây Này
+                    {t('mygAskExpertBtn')}
                   </button>
                 )}
               </div>
@@ -831,7 +876,7 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
           <div className="bg-white dark:bg-zinc-900 rounded-3xl p-6 max-w-md w-full border border-zinc-200 dark:border-zinc-800 shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-2 border-b border-zinc-100 dark:border-zinc-800">
               <h3 className="font-bold text-sm text-zinc-900 dark:text-zinc-100">
-                Ghi Số Liệu Sinh Trưởng: {selectedPlant.name}
+                {t('mygAddLogModalTitle', { name: selectedPlant.name })}
               </h3>
               <button onClick={() => setShowAddLogModal(false)}>
                 <X className="w-5 h-5 text-zinc-400" />
@@ -841,7 +886,7 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
             <div className="space-y-3 text-xs">
               <div>
                 <label className="font-semibold block mb-1 text-zinc-700 dark:text-zinc-300">
-                  Chiều cao hiện tại (cm)
+                  {t('mygAddLogHeightLabel')}
                 </label>
                 <input
                   type="number"
@@ -853,7 +898,7 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
 
               <div>
                 <label className="font-semibold block mb-1 text-zinc-700 dark:text-zinc-300">
-                  Số lượng lá / chồi mới
+                  {t('mygAddLogLeafLabel')}
                 </label>
                 <input
                   type="number"
@@ -865,7 +910,7 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
 
               <div>
                 <label className="font-semibold block mb-1 text-zinc-700 dark:text-zinc-300">
-                  Đánh giá sức khỏe ({newHealthScore}%)
+                  {t('mygAddLogHealthLabel', { score: newHealthScore })}
                 </label>
                 <input
                   type="range"
@@ -879,12 +924,12 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
 
               <div>
                 <label className="font-semibold block mb-1 text-zinc-700 dark:text-zinc-300">
-                  Ảnh chụp thực tế cột mốc (đưa vào báo cáo PDF)
+                  {t('mygAddLogPhotoLabel')}
                 </label>
                 <div className="flex items-center gap-3">
                   <label className="px-3 py-2 rounded-xl border border-dashed border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 font-bold text-xs flex items-center gap-1.5 cursor-pointer hover:bg-emerald-100/60">
                     <ImageIcon className="w-4 h-4" />
-                    <span>{newGrowthPhoto ? 'Đổi ảnh cột mốc' : 'Chọn ảnh từ thiết bị'}</span>
+                    <span>{newGrowthPhoto ? t('mygChangePhotoBtn') : t('mygChoosePhotoBtn')}</span>
                     <input
                       type="file"
                       accept="image/*"
@@ -913,11 +958,11 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
 
               <div>
                 <label className="font-semibold block mb-1 text-zinc-700 dark:text-zinc-300">
-                  Ghi chú quan sát (màu lá, nụ hoa, đọt non...)
+                  {t('mygAddLogObsLabel')}
                 </label>
                 <textarea
                   rows={2}
-                  placeholder="Ví dụ: Đọt non vươn nhanh 5cm, lá xanh mướt không có dấu hiệu sâu bọ."
+                  placeholder={t('mygAddLogObsPlaceholder')}
                   value={newGrowthNotes}
                   onChange={e => setNewGrowthNotes(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200"
@@ -933,13 +978,13 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
                 }}
                 className="flex-1 py-2 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-bold text-xs cursor-pointer"
               >
-                Hủy bỏ
+                {t('cancel')}
               </button>
               <button
                 onClick={handleSaveGrowthEntry}
                 className="flex-1 py-2 rounded-xl bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 cursor-pointer"
               >
-                Lưu Số Liệu
+                {t('mygSaveMetricsBtn')}
               </button>
             </div>
           </div>
@@ -980,6 +1025,15 @@ export const MyGardenView: React.FC<MyGardenViewProps> = ({
             setShowQrScanner(false);
             onOpenJournal?.(plantId, true);
           }}
+        />
+      )}
+
+      {/* GEMINI ADAPTIVE CARE SCHEDULE MODAL */}
+      {scheduleModalPlantId !== undefined && plants.length > 0 && (
+        <GardenGeminiScheduleModal
+          plants={plants}
+          initialPlantId={scheduleModalPlantId}
+          onClose={() => setScheduleModalPlantId(undefined)}
         />
       )}
     </div>

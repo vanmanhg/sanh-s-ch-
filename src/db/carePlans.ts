@@ -182,11 +182,66 @@ export async function completeCareTask(taskId: number, userId: string, notes?: s
 
 export async function updateCarePlan(planId: number, userId: string, updates: Partial<CreateCarePlanInput>) {
   try {
+    const safeUpdates: Record<string, unknown> = {
+      updatedAt: new Date(),
+    };
+    if (typeof updates.plantName === 'string' && updates.plantName.trim()) {
+      safeUpdates.plantName = updates.plantName.trim().slice(0, 120);
+    }
+    if (typeof updates.scientificName === 'string') {
+      safeUpdates.scientificName = updates.scientificName.trim().slice(0, 160);
+    }
+    if (typeof updates.plantCategory === 'string') {
+      safeUpdates.plantCategory = updates.plantCategory.trim().slice(0, 40);
+    }
+    if (typeof updates.location === 'string' && updates.location.trim()) {
+      safeUpdates.location = updates.location.trim().slice(0, 160);
+    }
+    if (typeof updates.sunlight === 'string' && updates.sunlight.trim()) {
+      safeUpdates.sunlight = updates.sunlight.trim().slice(0, 40);
+    }
+    if (typeof updates.environmentNotes === 'string') {
+      safeUpdates.environmentNotes = updates.environmentNotes.trim().slice(0, 400);
+    }
+    if (typeof updates.temperatureRange === 'string') {
+      safeUpdates.temperatureRange = updates.temperatureRange.trim().slice(0, 60);
+    }
+    if (typeof updates.humidityLevel === 'string') {
+      safeUpdates.humidityLevel = updates.humidityLevel.trim().slice(0, 60);
+    }
+    if (typeof updates.wateringFrequencyDays === 'number' && Number.isFinite(updates.wateringFrequencyDays)) {
+      safeUpdates.wateringFrequencyDays = Math.max(1, Math.min(365, Math.round(updates.wateringFrequencyDays)));
+    }
+    if (typeof updates.fertilizingFrequencyDays === 'number' && Number.isFinite(updates.fertilizingFrequencyDays)) {
+      safeUpdates.fertilizingFrequencyDays = Math.max(1, Math.min(365, Math.round(updates.fertilizingFrequencyDays)));
+    }
+    if (typeof updates.pruningFrequencyDays === 'number' && Number.isFinite(updates.pruningFrequencyDays)) {
+      safeUpdates.pruningFrequencyDays = Math.max(1, Math.min(365, Math.round(updates.pruningFrequencyDays)));
+    }
+    if (typeof updates.pestCheckFrequencyDays === 'number' && Number.isFinite(updates.pestCheckFrequencyDays)) {
+      safeUpdates.pestCheckFrequencyDays = Math.max(1, Math.min(365, Math.round(updates.pestCheckFrequencyDays)));
+    }
+    if (typeof updates.recommendedWaterAmount === 'string') {
+      safeUpdates.recommendedWaterAmount = updates.recommendedWaterAmount.trim().slice(0, 120);
+    }
+    if (typeof updates.recommendedFertilizer === 'string') {
+      safeUpdates.recommendedFertilizer = updates.recommendedFertilizer.trim().slice(0, 200);
+    }
+    if (typeof updates.pruningInstructions === 'string') {
+      safeUpdates.pruningInstructions = updates.pruningInstructions.trim().slice(0, 300);
+    }
+    if (typeof updates.specialCareNotes === 'string') {
+      safeUpdates.specialCareNotes = updates.specialCareNotes.trim().slice(0, 400);
+    }
+    if (typeof updates.notificationEnabled === 'boolean') {
+      safeUpdates.notificationEnabled = updates.notificationEnabled;
+    }
+    if (typeof updates.notificationTime === 'string' && /^\d{2}:\d{2}$/.test(updates.notificationTime)) {
+      safeUpdates.notificationTime = updates.notificationTime;
+    }
+
     const [updated] = await db.update(carePlans)
-      .set({
-        ...updates,
-        updatedAt: new Date(),
-      })
+      .set(safeUpdates)
       .where(and(eq(carePlans.id, planId), eq(carePlans.userId, userId)))
       .returning();
     return updated;

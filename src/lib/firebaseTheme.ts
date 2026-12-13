@@ -4,7 +4,7 @@ import { Language, ThemeMode } from '../types';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { ensureUserProfile } from './firebaseDiagnoses';
 
-const VALID_LANGUAGES: Language[] = ['vi', 'en', 'zh', 'km', 'ja'];
+const VALID_LANGUAGES: Language[] = ['vi', 'en', 'zh', 'km', 'ja', 'th', 'ms', 'id', 'hi', 'pt'];
 
 export interface UserDisplayPreferences {
   theme: ThemeMode | null;

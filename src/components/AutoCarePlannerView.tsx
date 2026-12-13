@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useApp } from '../context/AppContext';
+import { useFirebaseAuth } from '../context/FirebaseAuthContext';
 import {
   CalendarClock,
   Sparkles,
@@ -37,6 +38,13 @@ import {
   dispatchWorkboxPushNotification,
   syncWateringScheduleToWorkboxSW
 } from '../utils/workboxPushManager';
+import {
+  enqueueOfflineCarePlan,
+  enqueueOfflineCareTaskComplete,
+  getOfflineCareGuidesSnapshot,
+  saveOfflineCareGuidesSnapshot,
+  subscribeOutboxChanges,
+} from '../utils/offlineOutbox';
 
 interface CarePlan {
   id: number;
@@ -83,6 +91,7 @@ export const AutoCarePlannerView: React.FC = () => {
   const {
     t,
     language,
+    localeTag,
     isOffline,
     plants,
     plantsDueForWatering,
@@ -94,6 +103,7 @@ export const AutoCarePlannerView: React.FC = () => {
     requestPushPermission,
     triggerWorkboxBackgroundCheck
   } = useApp();
+  const { user, authReady } = useFirebaseAuth();
 
   const [activeSubTab, setActiveSubTab] = useState<'create' | 'tasks' | 'plans' | 'trends'>('create');
   const [plans, setPlans] = useState<CarePlan[]>([]);
@@ -117,9 +127,9 @@ export const AutoCarePlannerView: React.FC = () => {
   // Form State
   const [plantName, setPlantName] = useState<string>('');
   const [plantCategory, setPlantCategory] = useState<string>('indoor');
-  const [location, setLocation] = useState<string>('Ban công nhiều nắng sáng');
+  const [location, setLocation] = useState<string>(() => t('acpDefaultLocation'));
   const [sunlight, setSunlight] = useState<string>('partial_sun');
-  const [environmentNotes, setEnvironmentNotes] = useState<string>('Đất thịt nhẹ trộn 30% đá perlite và trấu hun');
+  const [environmentNotes, setEnvironmentNotes] = useState<string>(() => t('acpDefaultEnvNotes'));
   const [temperature, setTemperature] = useState<string>('28°C');
   const [humidity, setHumidity] = useState<string>('75%');
 
@@ -131,57 +141,98 @@ export const AutoCarePlannerView: React.FC = () => {
   const hasNotificationPermission = pushNotificationPermission === 'granted';
 
   const QUICK_PLANTS = [
-    { name: 'Cà Chua Bi', category: 'vegetable', sun: 'full_sun', loc: 'Sân thượng đón nắng' },
-    { name: 'Cây Trầu Bà Lỗ (Monstera Adansonii)', category: 'indoor', sun: 'indirect', loc: 'Phòng khách cạnh cửa sổ' },
-    { name: 'Cây Hoa Hồng Ngoại', category: 'flower', sun: 'full_sun', loc: 'Ban công hướng Đông' },
-    { name: 'Cây Bạc Hà (Mint)', category: 'herb', sun: 'partial_sun', loc: 'Bệ cửa sổ bếp' },
-    { name: 'Cây Kim Tiền', category: 'indoor', sun: 'indirect', loc: 'Bàn làm việc trong nhà' },
-    { name: 'Cây Sầu Riêng Ri6', category: 'fruit', sun: 'full_sun', loc: 'Vườn đất vườn tự nhiên' },
+    { name: t('acpQuick1Name'), category: 'vegetable', sun: 'full_sun', loc: t('acpQuick1Loc') },
+    { name: t('acpQuick2Name'), category: 'indoor', sun: 'indirect', loc: t('acpQuick2Loc') },
+    { name: t('acpQuick3Name'), category: 'flower', sun: 'full_sun', loc: t('acpQuick3Loc') },
+    { name: t('acpQuick4Name'), category: 'herb', sun: 'partial_sun', loc: t('acpQuick4Loc') },
+    { name: t('acpQuick5Name'), category: 'indoor', sun: 'indirect', loc: t('acpQuick5Loc') },
+    { name: t('acpQuick6Name'), category: 'fruit', sun: 'full_sun', loc: t('acpQuick6Loc') },
   ];
 
-  // Fetch plans and tasks from Cloud SQL on mount
-  useEffect(() => {
-    loadCloudSqlData();
+  const getCareApiHeaders = useCallback(async (extra: Record<string, string> = {}): Promise<Record<string, string>> => {
+    if (user) {
+      try {
+        const token = await user.getIdToken();
+        return { ...extra, Authorization: `Bearer ${token}` };
+      } catch {
+        // fallback below
+      }
+    }
+    return { ...extra, 'x-user-id': 'current_farmer' };
+  }, [user]);
+
+  const loadFromLocalStorage = useCallback(async () => {
+    try {
+      const idbPack = await getOfflineCareGuidesSnapshot();
+      const savedPlans = localStorage.getItem('nongtro_care_plans');
+      const savedTasks = localStorage.getItem('nongtro_care_tasks');
+      if (savedPlans) {
+        setPlans(JSON.parse(savedPlans));
+      } else if (idbPack?.carePlans?.length) {
+        setPlans(idbPack.carePlans as unknown as CarePlan[]);
+      }
+      if (savedTasks) {
+        setTasks(JSON.parse(savedTasks));
+      } else if (idbPack?.careTasks?.length) {
+        setTasks(idbPack.careTasks as unknown as CareTask[]);
+      }
+    } catch (e) {
+      console.error(e);
+    }
   }, []);
 
-  const loadCloudSqlData = async () => {
+  const loadCloudSqlData = useCallback(async () => {
     setIsLoadingPlans(true);
     try {
+      if (isOffline) {
+        await loadFromLocalStorage();
+        return;
+      }
+      const headers = await getCareApiHeaders();
       const [plansRes, tasksRes] = await Promise.all([
-        fetch('/api/care-plans', { headers: { 'x-user-id': 'current_farmer' } }),
-        fetch('/api/care-tasks', { headers: { 'x-user-id': 'current_farmer' } })
+        fetch('/api/care-plans', { headers }),
+        fetch('/api/care-tasks', { headers })
       ]);
 
       if (plansRes.ok && tasksRes.ok) {
         const plansData = await plansRes.json();
         const tasksData = await tasksRes.json();
-        setPlans(plansData.plans || []);
-        setTasks(tasksData.tasks || []);
-        // Also sync to local storage for offline redundancy
-        localStorage.setItem('nongtro_care_plans', JSON.stringify(plansData.plans || []));
-        localStorage.setItem('nongtro_care_tasks', JSON.stringify(tasksData.tasks || []));
+        const nextPlans = plansData.plans || [];
+        const nextTasks = tasksData.tasks || [];
+        setPlans(nextPlans);
+        setTasks(nextTasks);
+        // Mirror to IndexedDB + localStorage redundancy
+        localStorage.setItem('nongtro_care_plans', JSON.stringify(nextPlans));
+        localStorage.setItem('nongtro_care_tasks', JSON.stringify(nextTasks));
+        void saveOfflineCareGuidesSnapshot({
+          carePlans: nextPlans,
+          careTasks: nextTasks,
+        }).catch(() => {});
       } else {
-        // Fallback to local storage if network or offline
-        loadFromLocalStorage();
+        await loadFromLocalStorage();
       }
     } catch (err) {
       console.warn('Cannot reach Cloud SQL API, loading local offline cache:', err);
-      loadFromLocalStorage();
+      await loadFromLocalStorage();
     } finally {
       setIsLoadingPlans(false);
     }
-  };
+  }, [getCareApiHeaders, isOffline, loadFromLocalStorage]);
 
-  const loadFromLocalStorage = () => {
-    try {
-      const savedPlans = localStorage.getItem('nongtro_care_plans');
-      const savedTasks = localStorage.getItem('nongtro_care_tasks');
-      if (savedPlans) setPlans(JSON.parse(savedPlans));
-      if (savedTasks) setTasks(JSON.parse(savedTasks));
-    } catch (e) {
-      console.error(e);
-    }
-  };
+  // Fetch plans and tasks from Cloud SQL once Firebase auth is ready or connectivity returns
+  useEffect(() => {
+    if (!authReady) return;
+    void loadCloudSqlData();
+  }, [authReady, isOffline, loadCloudSqlData]);
+
+  // Reload fresh Cloud SQL records after outbox flushes queued plans/tasks online
+  useEffect(() => {
+    return subscribeOutboxChanges(() => {
+      if (!isOffline) {
+        void loadCloudSqlData();
+      }
+    });
+  }, [isOffline, loadCloudSqlData]);
 
   // Sync pending scheduled care tasks with Workbox Service Worker whenever tasks change
   useEffect(() => {
@@ -210,7 +261,7 @@ export const AutoCarePlannerView: React.FC = () => {
 
   const handleRequestNotification = async () => {
     if (!('Notification' in window)) {
-      showNotice('error', 'Trình duyệt không hỗ trợ Web Notification.');
+      showNotice('error', t('acpWebNotifUnsupported'));
       return;
     }
     const granted = await requestPushPermission();
@@ -218,8 +269,8 @@ export const AutoCarePlannerView: React.FC = () => {
       await dispatchWorkboxPushNotification(
         {
           category: 'watering',
-          title: '🌾 Nông Trợ Xanh AI - Lịch Tưới & Chăm Sóc',
-          body: 'Thông báo đẩy Workbox Service Worker đã sẵn sàng nhắc lịch tưới nước hàng ngày!',
+          title: t('acpWorkboxReadyTitle'),
+          body: t('acpWorkboxReadyBody'),
           tag: 'nongtro-care-ready',
           targetTab: 'care-planner',
           url: '/?tab=care-planner',
@@ -227,20 +278,57 @@ export const AutoCarePlannerView: React.FC = () => {
         },
         { preferServerWebPush: true }
       );
-      showNotice('success', 'Đã bật thông báo đẩy qua Workbox Service Worker.');
+      showNotice('success', t('acpPushEnabledNotice'));
     } else {
-      showNotice('error', 'Vui lòng cho phép quyền Thông báo trong trình duyệt.');
+      showNotice('error', t('acpPushPermissionDenied'));
     }
+  };
+
+  const buildOfflineCareRecommendation = (): Partial<CarePlan> => {
+    const freqByCategory: Record<string, { water: number; fert: number; prune: number }> = {
+      vegetable: { water: 1, fert: 10, prune: 14 },
+      herb: { water: 2, fert: 14, prune: 14 },
+      flower: { water: 2, fert: 12, prune: 21 },
+      fruit: { water: 3, fert: 21, prune: 30 },
+      indoor: { water: 4, fert: 20, prune: 30 },
+    };
+    const preset = freqByCategory[plantCategory] || { water: 2, fert: 14, prune: 30 };
+    return {
+      plantName,
+      scientificName: '',
+      plantCategory,
+      location,
+      sunlight,
+      environmentNotes,
+      temperatureRange: plantCategory === 'indoor' ? '20°C - 28°C' : '22°C - 33°C',
+      humidityLevel: '60% - 80%',
+      wateringFrequencyDays: preset.water,
+      recommendedWaterAmount: plantCategory === 'fruit' ? t('acpOfflineWaterFruit') : t('acpOfflineWaterDefault'),
+      fertilizingFrequencyDays: preset.fert,
+      recommendedFertilizer: t('acpOfflineFert'),
+      pruningFrequencyDays: preset.prune,
+      pruningInstructions: t('acpOfflinePrune'),
+      pestCheckFrequencyDays: 5,
+      specialCareNotes: t('acpOfflineNotes'),
+      notificationEnabled: true,
+      notificationTime: '07:30',
+    };
   };
 
   const handleGeneratePlan = async () => {
     if (!plantName.trim()) {
-      showNotice('error', 'Vui lòng nhập tên loại cây trồng.');
+      showNotice('error', t('acpEnterPlantNameErr'));
       return;
     }
 
     setIsGenerating(true);
     try {
+      if (isOffline) {
+        setGeneratedPlan(buildOfflineCareRecommendation());
+        showNotice('success', t('plannerOfflineGuideGenerated'));
+        return;
+      }
+
       const res = await fetch('/api/care-plans/generate-recommendation', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -255,6 +343,7 @@ export const AutoCarePlannerView: React.FC = () => {
         })
       });
 
+      if (!res.ok) throw new Error('HTTP error');
       const data = await res.json();
       const rec = data.recommendation || {};
 
@@ -268,19 +357,19 @@ export const AutoCarePlannerView: React.FC = () => {
         temperatureRange: rec.temperatureRange || '22°C - 32°C',
         humidityLevel: rec.humidityLevel || '60% - 80%',
         wateringFrequencyDays: rec.wateringFrequencyDays || 3,
-        recommendedWaterAmount: rec.recommendedWaterAmount || '500ml tưới đẫm gốc',
+        recommendedWaterAmount: rec.recommendedWaterAmount || t('acpRecDefaultWater'),
         fertilizingFrequencyDays: rec.fertilizingFrequencyDays || 14,
-        recommendedFertilizer: rec.recommendedFertilizer || 'Phân trùn quế / NPK hữu cơ',
+        recommendedFertilizer: rec.recommendedFertilizer || t('acpRecDefaultFert'),
         pruningFrequencyDays: rec.pruningFrequencyDays || 30,
-        pruningInstructions: rec.pruningInstructions || 'Cắt tỉa lá già vàng và cành vượt',
+        pruningInstructions: rec.pruningInstructions || t('acpRecDefaultPrune'),
         pestCheckFrequencyDays: rec.pestCheckFrequencyDays || 7,
-        specialCareNotes: rec.specialCareNotes || 'Kiểm tra độ ẩm đất trước khi tưới',
+        specialCareNotes: rec.specialCareNotes || t('acpRecDefaultNotes'),
         notificationEnabled: true,
         notificationTime: '07:30'
       });
-    } catch (err) {
-      console.error('Error generating plan:', err);
-      showNotice('error', 'Không thể tạo kế hoạch lúc này, vui lòng thử lại.');
+    } catch {
+      setGeneratedPlan(buildOfflineCareRecommendation());
+      showNotice('success', t('plannerOfflineGuideGenerated'));
     } finally {
       setIsGenerating(false);
     }
@@ -289,13 +378,91 @@ export const AutoCarePlannerView: React.FC = () => {
   const handleSavePlanToCloudSql = async () => {
     if (!generatedPlan) return;
 
+    const persistPlanOffline = async () => {
+      const offlineId = Date.now();
+      const newPlan = {
+        ...generatedPlan,
+        id: offlineId,
+        userId: user?.uid || 'current_farmer',
+        isActive: true,
+      } as CarePlan;
+      const todayIso = new Date().toISOString().split('T')[0];
+      const generatedLocalTasks: CareTask[] = [
+        {
+          id: offlineId + 1,
+          planId: offlineId,
+          userId: newPlan.userId,
+          taskType: 'water',
+          title: t('acpOfflineWaterTaskTitle', { name: newPlan.plantName }),
+          description: newPlan.recommendedWaterAmount || t('acpRecDefaultWater'),
+          scheduledDate: todayIso,
+          frequencyDays: newPlan.wateringFrequencyDays || 2,
+          status: 'pending',
+          plantName: newPlan.plantName,
+          location: newPlan.location,
+        },
+        {
+          id: offlineId + 2,
+          planId: offlineId,
+          userId: newPlan.userId,
+          taskType: 'fertilize',
+          title: t('acpOfflineFertTaskTitle', { name: newPlan.plantName }),
+          description: newPlan.recommendedFertilizer || t('acpOfflineFert'),
+          scheduledDate: todayIso,
+          frequencyDays: newPlan.fertilizingFrequencyDays || 14,
+          status: 'pending',
+          plantName: newPlan.plantName,
+          location: newPlan.location,
+        },
+      ];
+
+      const updatedPlans = [newPlan, ...plans];
+      const updatedTasks = [...generatedLocalTasks, ...tasks];
+      setPlans(updatedPlans);
+      setTasks(updatedTasks);
+      localStorage.setItem('nongtro_care_plans', JSON.stringify(updatedPlans));
+      localStorage.setItem('nongtro_care_tasks', JSON.stringify(updatedTasks));
+      await saveOfflineCareGuidesSnapshot({
+        carePlans: updatedPlans as unknown as Array<Record<string, unknown>>,
+        careTasks: updatedTasks as unknown as Array<Record<string, unknown>>,
+      });
+      await enqueueOfflineCarePlan({
+        localPlanId: offlineId,
+        plantName: newPlan.plantName,
+        scientificName: newPlan.scientificName,
+        plantCategory: newPlan.plantCategory,
+        location: newPlan.location,
+        sunlight: newPlan.sunlight,
+        environmentNotes: newPlan.environmentNotes,
+        temperatureRange: newPlan.temperatureRange,
+        humidityLevel: newPlan.humidityLevel,
+        wateringFrequencyDays: newPlan.wateringFrequencyDays,
+        fertilizingFrequencyDays: newPlan.fertilizingFrequencyDays,
+        pruningFrequencyDays: newPlan.pruningFrequencyDays,
+        pestCheckFrequencyDays: newPlan.pestCheckFrequencyDays,
+        recommendedWaterAmount: newPlan.recommendedWaterAmount,
+        recommendedFertilizer: newPlan.recommendedFertilizer,
+        pruningInstructions: newPlan.pruningInstructions,
+        specialCareNotes: newPlan.specialCareNotes,
+        notificationEnabled: newPlan.notificationEnabled,
+        notificationTime: newPlan.notificationTime,
+      });
+      showNotice('success', t('plannerSavedOfflineQueued'));
+      setGeneratedPlan(null);
+      setPlantName('');
+      setActiveSubTab('tasks');
+    };
+
+    if (isOffline) {
+      await persistPlanOffline();
+      return;
+    }
+
     try {
+      const headers = await getCareApiHeaders({ 'Content-Type': 'application/json' });
       const res = await fetch('/api/care-plans', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-user-id': 'current_farmer'
-        },
+        headers,
         body: JSON.stringify(generatedPlan)
       });
 
@@ -306,23 +473,14 @@ export const AutoCarePlannerView: React.FC = () => {
       await res.json();
       showNotice(
         'success',
-        `Đã lưu kế hoạch chăm sóc "${generatedPlan.plantName}" và lên lịch trình công việc vào Cloud SQL.`
+        t('acpCloudSqlSaved', { name: generatedPlan.plantName || plantName || '' })
       );
       setGeneratedPlan(null);
       setPlantName('');
-      loadCloudSqlData();
+      void loadCloudSqlData();
       setActiveSubTab('tasks');
-    } catch (err) {
-      console.error(err);
-      // Offline fallback: save locally
-      const offlineId = Date.now();
-      const newPlan = { ...generatedPlan, id: offlineId, userId: 'current_farmer', isActive: true } as CarePlan;
-      const updated = [newPlan, ...plans];
-      setPlans(updated);
-      localStorage.setItem('nongtro_care_plans', JSON.stringify(updated));
-      showNotice('success', 'Đã lưu kế hoạch vào bộ nhớ thiết bị (Chế độ Ngoại Tuyến).');
-      setGeneratedPlan(null);
-      setActiveSubTab('tasks');
+    } catch {
+      await persistPlanOffline();
     }
   };
 
@@ -359,25 +517,25 @@ export const AutoCarePlannerView: React.FC = () => {
       dateIso,
       soilMoisturePct: 80,
       eventTag: 'water',
-      note: 'Tưới nước theo lịch nhắc hàng ngày'
+      note: t('acpDailyWaterTelemetryNote')
     });
     setCustomReadings(updated);
   };
 
   const handleWaterDuePlant = (plantId: string, plantNameValue: string) => {
-    waterPlant(plantId, 'Đã tưới theo nhắc lịch tưới nước hàng ngày');
+    waterPlant(plantId, t('acpWaterSingleNote'));
     logDailyWaterTelemetry(plantId, plantNameValue);
-    showNotice('success', `Đã đánh dấu tưới nước cho "${plantNameValue}" và cập nhật biểu đồ độ ẩm.`);
+    showNotice('success', t('acpWaterSingleSuccess', { name: plantNameValue }));
   };
 
   const handleWaterAllDuePlants = () => {
     if (plantsDueForWatering.length === 0) return;
     const count = plantsDueForWatering.length;
     plantsDueForWatering.forEach(p => {
-      waterPlant(p.id, 'Tưới hàng loạt theo lịch nhắc tưới hàng ngày');
+      waterPlant(p.id, t('acpWaterAllNote'));
       logDailyWaterTelemetry(p.id, p.name);
     });
-    showNotice('success', `Đã hoàn tất tưới nước cho tất cả ${count} cây đến hạn hôm nay!`);
+    showNotice('success', t('acpWaterAllSuccess', { count }));
   };
 
   const handleSendDailyWateringReminderNow = async () => {
@@ -385,62 +543,80 @@ export const AutoCarePlannerView: React.FC = () => {
     const swRes = await triggerWorkboxBackgroundCheck(true);
     if (plantsDueForWatering.length > 0 || swRes.wateringSent) {
       const dueCount = Math.max(plantsDueForWatering.length, tasks.filter(tk => tk.status === 'pending').length);
-      showNotice('success', `Đã gửi thông báo nhắc tưới nước cho ${dueCount} công việc đến hạn.`);
+      showNotice('success', t('acpReminderSentDue', { count: dueCount }));
     } else if (!sent) {
-      showNotice('success', 'Đã gửi thông báo kiểm tra: tất cả cây trong vườn hiện đều đủ độ ẩm.');
+      showNotice('success', t('acpReminderAllOk'));
     }
   };
 
   const handleCompleteTask = async (task: CareTask) => {
     recordCareTelemetryForTask(task);
+    const completedAtIso = new Date().toISOString();
+    const markLocalCompleted = async () => {
+      const nextTasks = tasks.map(tk =>
+        tk.id === task.id ? { ...tk, status: 'completed' as const, completedAt: completedAtIso } : tk
+      );
+      setTasks(nextTasks);
+      localStorage.setItem('nongtro_care_tasks', JSON.stringify(nextTasks));
+      await saveOfflineCareGuidesSnapshot({
+        careTasks: nextTasks as unknown as Array<Record<string, unknown>>,
+      });
+      await enqueueOfflineCareTaskComplete({
+        taskId: task.id,
+        planId: task.planId,
+        notes: t('acpTaskCompletedNote'),
+        completedAtIso,
+      });
+      showNotice('success', t('plannerTaskOfflineQueued'));
+    };
+
+    if (isOffline) {
+      await markLocalCompleted();
+      return;
+    }
+
     try {
+      const headers = await getCareApiHeaders({ 'Content-Type': 'application/json' });
       const res = await fetch(`/api/care-tasks/${task.id}/complete`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-user-id': 'current_farmer'
-        },
-        body: JSON.stringify({ notes: 'Đã hoàn thành công việc chăm sóc theo lịch' })
+        headers,
+        body: JSON.stringify({ notes: t('acpTaskCompletedNote') })
       });
 
       if (res.ok) {
-        loadCloudSqlData();
+        void loadCloudSqlData();
       } else {
-        setTasks(prev =>
-          prev.map(t => (t.id === task.id ? { ...t, status: 'completed', completedAt: new Date().toISOString() } : t))
-        );
+        await markLocalCompleted();
       }
-    } catch (err) {
-      console.error(err);
-      setTasks(prev =>
-        prev.map(t => (t.id === task.id ? { ...t, status: 'completed', completedAt: new Date().toISOString() } : t))
-      );
+    } catch {
+      await markLocalCompleted();
     }
   };
 
   const handleDeletePlan = async (id: number) => {
     setConfirmDeletePlanId(null);
     try {
+      const headers = await getCareApiHeaders();
       await fetch(`/api/care-plans/${id}`, {
         method: 'DELETE',
-        headers: { 'x-user-id': 'current_farmer' }
+        headers
       });
       loadCloudSqlData();
     } catch (err) {
       console.error(err);
       setPlans(prev => prev.filter(p => p.id !== id));
-      setTasks(prev => prev.filter(t => t.planId !== id));
+      setTasks(prev => prev.filter(tk => tk.planId !== id));
     }
   };
 
   const todayStr = new Date().toISOString().split('T')[0];
 
-  const filteredTasks = tasks.filter(t => {
+  const filteredTasks = tasks.filter(tk => {
     if (taskFilter === 'today') {
-      return t.status === 'pending' && t.scheduledDate <= todayStr;
+      return tk.status === 'pending' && tk.scheduledDate <= todayStr;
     }
     if (taskFilter === 'completed') {
-      return t.status === 'completed';
+      return tk.status === 'completed';
     }
     return true; // all
   });
@@ -506,9 +682,9 @@ export const AutoCarePlannerView: React.FC = () => {
           >
             <CalendarClock className="w-4 h-4" />
             <span>{t('plannerTabTasks')}</span>
-            {tasks.filter(t => t.status === 'pending' && t.scheduledDate <= todayStr).length > 0 && (
+            {tasks.filter(tk => tk.status === 'pending' && tk.scheduledDate <= todayStr).length > 0 && (
               <span className="px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[10px] font-extrabold">
-                {tasks.filter(t => t.status === 'pending' && t.scheduledDate <= todayStr).length}
+                {tasks.filter(tk => tk.status === 'pending' && tk.scheduledDate <= todayStr).length}
               </span>
             )}
           </button>
@@ -676,10 +852,10 @@ export const AutoCarePlannerView: React.FC = () => {
                         setPlantName(p.name);
                         setPlantCategory(p.category || 'indoor');
                         setSunlight(p.sunlight || 'partial_sun');
-                        setLocation(p.location || 'Vườn nhà');
+                        setLocation(p.location || t('acpDefaultPickLocation'));
                         setEnvironmentNotes(
                           [p.soilType, p.notes].filter(Boolean).join(' • ') ||
-                            'Đất tơi xốp thoát nước tốt'
+                            t('acpDefaultPickSoil')
                         );
                       }}
                       className={`px-2.5 py-1 rounded-xl text-xs font-semibold cursor-pointer transition-colors flex items-center gap-1 border ${
@@ -736,7 +912,7 @@ export const AutoCarePlannerView: React.FC = () => {
                     type="text"
                     value={plantName}
                     onChange={e => setPlantName(e.target.value)}
-                    placeholder="Monstera, Tomato, Rose..."
+                    placeholder={t('acpPlantNamePh')}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-emerald-600 font-semibold"
                   />
                 </div>
@@ -754,8 +930,8 @@ export const AutoCarePlannerView: React.FC = () => {
                     <option value="vegetable">🥦 {t('gardenVeg')}</option>
                     <option value="fruit">🍈 {t('gardenFruit')}</option>
                     <option value="flower">🌹 {t('gardenFlower')}</option>
-                    <option value="herb">🌱 Herb & Spice</option>
-                    <option value="bonsai">🪴 Bonsai</option>
+                    <option value="herb">🌱 {t('acpCatHerb')}</option>
+                    <option value="bonsai">🪴 {t('acpCatBonsai')}</option>
                   </select>
                 </div>
               </div>
@@ -771,7 +947,7 @@ export const AutoCarePlannerView: React.FC = () => {
                     type="text"
                     value={location}
                     onChange={e => setLocation(e.target.value)}
-                    placeholder="Balcony, Patio, Indoor..."
+                    placeholder={t('acpLocationPh')}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-emerald-600"
                   />
                 </div>
@@ -786,10 +962,10 @@ export const AutoCarePlannerView: React.FC = () => {
                     onChange={e => setSunlight(e.target.value)}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-emerald-600"
                   >
-                    <option value="full_sun">☀️ Full Sun (6-8h)</option>
-                    <option value="partial_sun">🌤️ Partial Sun (3-5h)</option>
-                    <option value="indirect">⛅ Indirect Light</option>
-                    <option value="shade">☁️ Shade</option>
+                    <option value="full_sun">☀️ {t('acpSunFull')}</option>
+                    <option value="partial_sun">🌤️ {t('acpSunPartial')}</option>
+                    <option value="indirect">⛅ {t('acpSunIndirect')}</option>
+                    <option value="shade">☁️ {t('acpSunShade')}</option>
                   </select>
                 </div>
               </div>
@@ -819,7 +995,7 @@ export const AutoCarePlannerView: React.FC = () => {
                     type="text"
                     value={humidity}
                     onChange={e => setHumidity(e.target.value)}
-                    placeholder="Ví dụ: 70% - 85%"
+                    placeholder={t('acpHumidityPh')}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-emerald-600"
                   />
                 </div>
@@ -828,13 +1004,13 @@ export const AutoCarePlannerView: React.FC = () => {
               {/* Environment Notes */}
               <div>
                 <label className="font-bold text-zinc-700 dark:text-zinc-300 block mb-1">
-                  Đặc điểm đất trồng & Ghi chú thêm
+                  {t('acpEnvNotesLabel')}
                 </label>
                 <textarea
                   rows={2}
                   value={environmentNotes}
                   onChange={e => setEnvironmentNotes(e.target.value)}
-                  placeholder="Ví dụ: Đất tơi xốp thoát nước nhanh trong chậu gốm có lỗ đáy..."
+                  placeholder={t('acpEnvNotesPh')}
                   className="w-full px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-emerald-600 text-xs sm:text-sm"
                 />
               </div>
@@ -849,12 +1025,12 @@ export const AutoCarePlannerView: React.FC = () => {
                 {isGenerating ? (
                   <>
                     <Sparkles className="w-4 h-4 animate-spin" />
-                    <span>AI đang phân tích nhu cầu sinh lý của {plantName}...</span>
+                    <span>{t('acpGeneratingBtn', { name: plantName })}</span>
                   </>
                 ) : (
                   <>
                     <Sparkles className="w-4 h-4" />
-                    <span>Đề Xuất Lịch Trình Tự Động Bằng AI</span>
+                    <span>{t('acpGenerateBtn')}</span>
                   </>
                 )}
               </button>
@@ -873,12 +1049,12 @@ export const AutoCarePlannerView: React.FC = () => {
                         {generatedPlan.plantName}
                       </h3>
                       <p className="text-[11px] text-zinc-500 italic">
-                        {generatedPlan.scientificName || 'Thực vật nhiệt đới'}
+                        {generatedPlan.scientificName || t('acpTropicalPlant')}
                       </p>
                     </div>
                   </div>
                   <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 text-[10px] font-bold">
-                    Đề xuất AI
+                    {t('acpAiSuggestedBadge')}
                   </span>
                 </div>
 
@@ -889,10 +1065,10 @@ export const AutoCarePlannerView: React.FC = () => {
                     <div className="flex items-center justify-between font-bold text-sky-900 dark:text-sky-200">
                       <span className="flex items-center gap-1.5">
                         <Droplets className="w-4 h-4 text-sky-600" />
-                        Tưới nước định kỳ
+                        {t('acpWaterFreqTitle')}
                       </span>
                       <span className="px-2 py-0.5 bg-white dark:bg-zinc-800 rounded-md shadow-2xs font-extrabold text-sky-600">
-                        {generatedPlan.wateringFrequencyDays} ngày / lần
+                        {t('acpEveryXDays', { days: generatedPlan.wateringFrequencyDays || 3 })}
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
@@ -915,10 +1091,10 @@ export const AutoCarePlannerView: React.FC = () => {
                     <div className="flex items-center justify-between font-bold text-emerald-900 dark:text-emerald-200">
                       <span className="flex items-center gap-1.5">
                         <Sprout className="w-4 h-4 text-emerald-600" />
-                        Bón phân bổ sung
+                        {t('acpFertFreqTitle')}
                       </span>
                       <span className="px-2 py-0.5 bg-white dark:bg-zinc-800 rounded-md shadow-2xs font-extrabold text-emerald-600">
-                        {generatedPlan.fertilizingFrequencyDays} ngày / lần
+                        {t('acpEveryXDays', { days: generatedPlan.fertilizingFrequencyDays || 14 })}
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
@@ -941,10 +1117,10 @@ export const AutoCarePlannerView: React.FC = () => {
                     <div className="flex items-center justify-between font-bold text-amber-900 dark:text-amber-200">
                       <span className="flex items-center gap-1.5">
                         <Bug className="w-4 h-4 text-amber-600" />
-                        Kiểm tra sâu rầy & nấm
+                        {t('acpPestFreqTitle')}
                       </span>
                       <span className="px-2 py-0.5 bg-white dark:bg-zinc-800 rounded-md shadow-2xs font-extrabold text-amber-600">
-                        {generatedPlan.pestCheckFrequencyDays} ngày / lần
+                        {t('acpEveryXDays', { days: generatedPlan.pestCheckFrequencyDays || 7 })}
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
@@ -964,10 +1140,10 @@ export const AutoCarePlannerView: React.FC = () => {
                     <div className="flex items-center justify-between font-bold text-purple-900 dark:text-purple-200">
                       <span className="flex items-center gap-1.5">
                         <Scissors className="w-4 h-4 text-purple-600" />
-                        Cắt tỉa & Vệ sinh cành
+                        {t('acpPruneFreqTitle')}
                       </span>
                       <span className="px-2 py-0.5 bg-white dark:bg-zinc-800 rounded-md shadow-2xs font-extrabold text-purple-600">
-                        {generatedPlan.pruningFrequencyDays} ngày / lần
+                        {t('acpEveryXDays', { days: generatedPlan.pruningFrequencyDays || 30 })}
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
@@ -999,9 +1175,9 @@ export const AutoCarePlannerView: React.FC = () => {
                       <Bell className="w-4 h-4 text-emerald-600" />
                       <div>
                         <span className="font-bold block text-zinc-900 dark:text-zinc-100">
-                          Nhắc nhở thông báo
+                          {t('acpNotifToggleTitle')}
                         </span>
-                        <span className="text-[10px] text-zinc-500">Gửi push alert khi đến lịch</span>
+                        <span className="text-[10px] text-zinc-500">{t('acpNotifToggleSub')}</span>
                       </div>
                     </div>
                     <input
@@ -1020,7 +1196,7 @@ export const AutoCarePlannerView: React.FC = () => {
                     className="w-full py-3.5 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs sm:text-sm shadow-md shadow-emerald-600/30 flex items-center justify-center gap-2 cursor-pointer transition-all"
                   >
                     <Check className="w-4 h-4" />
-                    <span>Lưu Vào Cloud SQL & Kích Hoạt Lịch Trình</span>
+                    <span>{t('acpSaveCloudSqlBtn')}</span>
                   </button>
                 </div>
               </div>
@@ -1030,10 +1206,10 @@ export const AutoCarePlannerView: React.FC = () => {
                   <CalendarClock className="w-8 h-8" />
                 </div>
                 <h4 className="font-bold text-sm text-zinc-700 dark:text-zinc-300">
-                  Chưa có đề xuất lịch trình
+                  {t('acpEmptyRecTitle')}
                 </h4>
                 <p className="text-xs max-w-xs leading-relaxed">
-                  Hãy nhập thông tin loại cây và điều kiện môi trường bên trái, sau đó bấm <strong>"Đề Xuất Lịch Trình Tự Động"</strong> để AI tính toán chu kỳ chăm sóc tối ưu nhất.
+                  {t('acpEmptyRecDesc')}
                 </p>
               </div>
             )}
@@ -1051,10 +1227,10 @@ export const AutoCarePlannerView: React.FC = () => {
                 <Droplets className="w-5 h-5 text-sky-600" />
                 <div>
                   <h3 className="font-extrabold text-sm sm:text-base text-zinc-900 dark:text-zinc-100">
-                    Lịch Tưới Hàng Ngày Cho Cây Trong Vườn ({plantsDueForWatering.length} cây đến hạn)
+                    {t('acpDailyChecklistTitle', { count: plantsDueForWatering.length })}
                   </h3>
                   <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                    Tự động tính theo chu kỳ tưới & độ ẩm đất thực tế của từng cây trong vườn.
+                    {t('acpDailyChecklistDesc')}
                   </p>
                 </div>
               </div>
@@ -1065,7 +1241,7 @@ export const AutoCarePlannerView: React.FC = () => {
                   className="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
                 >
                   <Check className="w-3.5 h-3.5" />
-                  <span>Đã tưới tất cả hôm nay</span>
+                  <span>{t('acpWaterAllTodayBtn')}</span>
                 </button>
               )}
             </div>
@@ -1073,7 +1249,7 @@ export const AutoCarePlannerView: React.FC = () => {
             {plantsDueForWatering.length === 0 ? (
               <div className="bg-white/80 dark:bg-zinc-900/70 rounded-2xl p-4 border border-sky-100 dark:border-sky-900/40 flex items-center gap-3 text-xs text-emerald-700 dark:text-emerald-300 font-semibold">
                 <CheckCircle2 className="w-5 h-5 shrink-0 text-emerald-600" />
-                <span>Hôm nay tất cả {plants.length} cây trong vườn đều đã được tưới đủ nước và giữ ẩm ổn định.</span>
+                <span>{t('acpAllPlantsHydrated', { count: plants.length })}</span>
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -1093,9 +1269,9 @@ export const AutoCarePlannerView: React.FC = () => {
                           {p.name}
                         </h4>
                         <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
-                          Chu kỳ: {p.wateringFrequencyDays} ngày/lần
+                          {t('acpCycleDays', { days: p.wateringFrequencyDays })}
                           {typeof p.soilMoisturePercent === 'number'
-                            ? ` • Độ ẩm: ${p.soilMoisturePercent}%`
+                            ? ` • ${t('acpMoisturePct', { pct: p.soilMoisturePercent })}`
                             : ''}
                           {p.recommendedWaterAmount ? ` • ${p.recommendedWaterAmount}` : ''}
                         </p>
@@ -1107,7 +1283,7 @@ export const AutoCarePlannerView: React.FC = () => {
                       className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1 shrink-0 cursor-pointer"
                     >
                       <Droplets className="w-3.5 h-3.5" />
-                      <span>Đã tưới hôm nay</span>
+                      <span>{t('acpWateredTodayBtn')}</span>
                     </button>
                   </div>
                 ))}
@@ -1119,19 +1295,19 @@ export const AutoCarePlannerView: React.FC = () => {
             <div>
               <h3 className="font-extrabold text-sm sm:text-base text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
                 <CalendarClock className="w-5 h-5 text-emerald-600" />
-                <span>Danh Sách Công Việc Chăm Sóc Theo Lịch</span>
+                <span>{t('acpTaskListTitle')}</span>
               </h3>
               <p className="text-xs text-zinc-500">
-                Lịch trình được tự động đồng bộ trên cơ sở dữ liệu Cloud SQL PostgreSQL.
+                {t('acpTaskListSub')}
               </p>
             </div>
 
             {/* Filter pills */}
             <div className="flex items-center gap-1.5 self-start sm:self-auto">
               {[
-                { id: 'today', label: 'Hôm nay & Quá hạn' },
-                { id: 'all', label: 'Tất cả công việc' },
-                { id: 'completed', label: 'Lịch sử đã xong' },
+                { id: 'today', label: t('acpFilterToday') },
+                { id: 'all', label: t('acpFilterAll') },
+                { id: 'completed', label: t('acpFilterCompleted') },
               ].map(f => (
                 <button
                   key={f.id}
@@ -1153,10 +1329,10 @@ export const AutoCarePlannerView: React.FC = () => {
             <div className="bg-white dark:bg-zinc-900 rounded-3xl p-10 text-center border border-zinc-200 dark:border-zinc-800 space-y-2">
               <CheckCircle2 className="w-12 h-12 text-emerald-500 mx-auto" />
               <h4 className="font-extrabold text-sm text-zinc-800 dark:text-zinc-200">
-                Tuyệt vời! Không có công việc nào bị tồn đọng
+                {t('acpTasksEmptyTitle')}
               </h4>
               <p className="text-xs text-zinc-500 max-w-md mx-auto">
-                Tất cả cây trồng của bạn đều đã được chăm sóc đúng lịch trình. Hãy lập thêm kế hoạch cho cây mới hoặc quay lại vào ngày mai nhé!
+                {t('acpTasksEmptyDesc')}
               </p>
             </div>
           ) : (
@@ -1193,7 +1369,7 @@ export const AutoCarePlannerView: React.FC = () => {
                             </h4>
                             <span className="text-[11px] text-zinc-500 flex items-center gap-1">
                               <MapPin className="w-3 h-3" />
-                              {task.plantName || 'Cây trong vườn'} • {task.location || 'Vị trí đã đặt'}
+                              {task.plantName || t('acpGardenPlantFallback')} • {task.location || t('acpSavedLocationFallback')}
                             </span>
                           </div>
                         </div>
@@ -1203,18 +1379,18 @@ export const AutoCarePlannerView: React.FC = () => {
                             task.status === 'completed'
                               ? 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'
                               : isOverdue
-                              ? 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300 animate-pulse'
+                              ? 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'
                               : isToday
                               ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
                               : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800'
                           }`}
                         >
                           {task.status === 'completed'
-                            ? 'Đã xong'
+                            ? t('acpStatusDone')
                             : isOverdue
-                            ? 'Quá hạn'
+                            ? t('acpStatusOverdue')
                             : isToday
-                            ? 'Hôm nay'
+                            ? t('acpStatusToday')
                             : task.scheduledDate}
                         </span>
                       </div>
@@ -1229,7 +1405,7 @@ export const AutoCarePlannerView: React.FC = () => {
                     {/* Action Bar */}
                     <div className="pt-3 mt-2 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between text-xs">
                       <span className="text-[11px] text-zinc-400">
-                        Lặp lại: {task.frequencyDays} ngày/lần
+                        {t('acpRepeatEvery', { days: task.frequencyDays })}
                       </span>
 
                       {task.status === 'pending' ? (
@@ -1238,12 +1414,16 @@ export const AutoCarePlannerView: React.FC = () => {
                           className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1.5 cursor-pointer shadow-xs"
                         >
                           <Check className="w-3.5 h-3.5" />
-                          <span>Đánh dấu xong</span>
+                          <span>{t('acpMarkDoneBtn')}</span>
                         </button>
                       ) : (
                         <span className="text-[11px] font-semibold text-emerald-600 flex items-center gap-1">
                           <CheckCircle2 className="w-3.5 h-3.5" />
-                          Hoàn thành lúc {task.completedAt ? new Date(task.completedAt).toLocaleDateString('vi-VN') : 'Gần đây'}
+                          {t('acpCompletedAt', {
+                            date: task.completedAt
+                              ? new Date(task.completedAt).toLocaleDateString(localeTag)
+                              : t('acpRecentFallback'),
+                          })}
                         </span>
                       )}
                     </div>
@@ -1260,14 +1440,14 @@ export const AutoCarePlannerView: React.FC = () => {
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="font-extrabold text-base text-zinc-900 dark:text-zinc-100">
-              Danh Sách Kế Hoạch Đang Theo Dõi ({plans.length})
+              {t('acpActivePlansTitle', { count: plans.length })}
             </h3>
             <button
               onClick={() => setActiveSubTab('create')}
               className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Thêm Kế Hoạch Cây Mới</span>
+              <span>{t('acpAddNewPlanBtn')}</span>
             </button>
           </div>
 
@@ -1275,10 +1455,10 @@ export const AutoCarePlannerView: React.FC = () => {
             <div className="bg-white dark:bg-zinc-900 rounded-3xl p-10 text-center border border-zinc-200 dark:border-zinc-800 space-y-2">
               <Sprout className="w-12 h-12 text-zinc-300 mx-auto" />
               <h4 className="font-bold text-sm text-zinc-700 dark:text-zinc-300">
-                Chưa có kế hoạch chăm sóc nào
+                {t('acpPlansEmptyTitle')}
               </h4>
               <p className="text-xs text-zinc-500">
-                Hãy chuyển sang tab "Lập Kế Hoạch Mới" để tạo lịch trình chăm sóc tự động cho cây đầu tiên của bạn!
+                {t('acpPlansEmptyDesc')}
               </p>
             </div>
           ) : (
@@ -1295,7 +1475,7 @@ export const AutoCarePlannerView: React.FC = () => {
                           {p.plantName}
                         </h4>
                         <p className="text-[11px] text-zinc-500 italic">
-                          {p.scientificName || 'Thực vật nhiệt đới'}
+                          {p.scientificName || t('acpTropicalPlant')}
                         </p>
                       </div>
                       {confirmDeletePlanId === p.id ? (
@@ -1305,14 +1485,14 @@ export const AutoCarePlannerView: React.FC = () => {
                             onClick={() => handleDeletePlan(p.id)}
                             className="px-2 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-bold cursor-pointer hover:bg-rose-700"
                           >
-                            Xác nhận xóa
+                            {t('acpConfirmDeleteBtn')}
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmDeletePlanId(null)}
                             className="px-2 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 text-[11px] font-semibold cursor-pointer"
                           >
-                            Hủy
+                            {t('svcCancel')}
                           </button>
                         </div>
                       ) : (
@@ -1320,7 +1500,7 @@ export const AutoCarePlannerView: React.FC = () => {
                           type="button"
                           onClick={() => setConfirmDeletePlanId(p.id)}
                           className="p-1.5 text-zinc-400 hover:text-rose-600 transition-colors cursor-pointer"
-                          title="Xóa kế hoạch này"
+                          title={t('acpDeletePlanTitle')}
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -1334,26 +1514,26 @@ export const AutoCarePlannerView: React.FC = () => {
                       </div>
                       <div className="flex items-center gap-1.5">
                         <Sun className="w-3.5 h-3.5 text-amber-500" />
-                        <span>Ánh sáng: {p.sunlight}</span>
+                        <span>{t('acpSunlightLabel', { sun: p.sunlight })}</span>
                       </div>
                     </div>
 
                     <div className="grid grid-cols-2 gap-2 pt-2 text-[11px]">
                       <div className="p-2 rounded-xl bg-sky-50 dark:bg-sky-950/40 text-sky-900 dark:text-sky-200">
-                        <span className="block font-bold">💧 Tưới nước</span>
-                        <span>{p.wateringFrequencyDays} ngày/lần</span>
+                        <span className="block font-bold">💧 {t('acpPlanCardWater')}</span>
+                        <span>{t('acpEveryXDays', { days: p.wateringFrequencyDays })}</span>
                       </div>
                       <div className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200">
-                        <span className="block font-bold">🌱 Bón phân</span>
-                        <span>{p.fertilizingFrequencyDays} ngày/lần</span>
+                        <span className="block font-bold">🌱 {t('acpPlanCardFert')}</span>
+                        <span>{t('acpEveryXDays', { days: p.fertilizingFrequencyDays })}</span>
                       </div>
                       <div className="p-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200">
-                        <span className="block font-bold">🐛 Sâu bệnh</span>
-                        <span>{p.pestCheckFrequencyDays} ngày/lần</span>
+                        <span className="block font-bold">🐛 {t('acpPlanCardPest')}</span>
+                        <span>{t('acpEveryXDays', { days: p.pestCheckFrequencyDays })}</span>
                       </div>
                       <div className="p-2 rounded-xl bg-purple-50 dark:bg-purple-950/40 text-purple-900 dark:text-purple-200">
-                        <span className="block font-bold">✂️ Cắt tỉa</span>
-                        <span>{p.pruningFrequencyDays} ngày/lần</span>
+                        <span className="block font-bold">✂️ {t('acpPlanCardPrune')}</span>
+                        <span>{t('acpEveryXDays', { days: p.pruningFrequencyDays })}</span>
                       </div>
                     </div>
                   </div>
@@ -1361,7 +1541,7 @@ export const AutoCarePlannerView: React.FC = () => {
                   <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between text-xs text-zinc-500">
                     <span className="flex items-center gap-1">
                       <Clock className="w-3.5 h-3.5" />
-                      Nhắc lúc {p.notificationTime || '07:30'}
+                      {t('acpRemindAt', { time: p.notificationTime || '07:30' })}
                     </span>
                     <button
                       onClick={() => {
@@ -1370,7 +1550,7 @@ export const AutoCarePlannerView: React.FC = () => {
                       }}
                       className="text-emerald-600 font-bold hover:underline flex items-center gap-0.5"
                     >
-                      <span>Xem lịch</span>
+                      <span>{t('acpViewScheduleBtn')}</span>
                       <ChevronRight className="w-3.5 h-3.5" />
                     </button>
                   </div>

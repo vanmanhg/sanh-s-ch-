@@ -44,16 +44,22 @@ export const FirebaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({ 
         } catch (err) {
           console.warn('Could not sync Firestore user profile:', err);
         }
-        // Non-blocking backend user sync for Cloud SQL care planner compatibility
-        fetch('/api/users/sync', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            uid: currentUser.uid,
-            email: currentUser.email,
-            displayName: currentUser.displayName,
-          }),
-        }).catch(() => {});
+        // Authenticated backend user sync for Cloud SQL care planner & security profile
+        currentUser
+          .getIdToken()
+          .then(idToken =>
+            fetch('/api/users/sync', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${idToken}`,
+              },
+              body: JSON.stringify({
+                displayName: currentUser.displayName,
+              }),
+            })
+          )
+          .catch(() => {});
       } else {
         inMemoryDriveAccessToken = null;
         setDriveAccessToken(null);

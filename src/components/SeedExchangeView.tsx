@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 
 export const SeedExchangeView: React.FC = () => {
-  const { seedItems, addSeedItem, claimSeedItem } = useApp();
+  const { seedItems, addSeedItem, claimSeedItem, t } = useApp();
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [showDonateModal, setShowDonateModal] = useState<boolean>(false);
   const [claimedNotice, setClaimedNotice] = useState<string | null>(null);
@@ -25,7 +25,7 @@ export const SeedExchangeView: React.FC = () => {
   const [giverName, setGiverName] = useState('');
   const [giverPhone, setGiverPhone] = useState('');
   const [location, setLocation] = useState('');
-  const [quantity, setQuantity] = useState('20 túi hạt');
+  const [quantity, setQuantity] = useState(() => t('seedExDefaultQty'));
   const [shippingOption, setShippingOption] = useState<'direct' | 'post' | 'both'>('both');
   const [description, setDescription] = useState('');
   const [imageUrl, setImageUrl] = useState('');
@@ -45,7 +45,7 @@ export const SeedExchangeView: React.FC = () => {
       category,
       giverName,
       giverPhone: giverPhone || '0900.000.000',
-      location: location || 'Toàn quốc',
+      location: location || t('seedExDefaultLocation'),
       quantity,
       shippingOption,
       imageUrl:
@@ -75,13 +75,13 @@ export const SeedExchangeView: React.FC = () => {
         <div>
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 text-xs font-bold mb-1">
             <Gift className="w-3.5 h-3.5" />
-            <span>Chương Trình Lan Tỏa Màu Xanh • Phi Lợi Nhuận</span>
+            <span>{t('seedExBadge')}</span>
           </div>
           <h2 className="text-xl sm:text-2xl font-extrabold text-zinc-900 dark:text-zinc-100">
-            Cộng Đồng Trao Đổi Hạt Giống Miễn Phí
+            {t('seedExTitle')}
           </h2>
           <p className="text-xs sm:text-sm text-zinc-500">
-            Chia sẻ hạt giống bản địa, cây con quý giá và nhận hạt giống miễn phí từ những người yêu vườn trên khắp cả nước.
+            {t('seedExSubtitle')}
           </p>
         </div>
 
@@ -90,7 +90,7 @@ export const SeedExchangeView: React.FC = () => {
           className="flex items-center gap-1.5 px-4 py-2.5 bg-emerald-600 text-white font-bold text-xs rounded-xl shadow-xs hover:bg-emerald-700 transition-colors cursor-pointer"
         >
           <Plus className="w-4 h-4" />
-          <span>Tặng Hạt Giống Của Bạn</span>
+          <span>{t('seedExDonateBtn')}</span>
         </button>
       </div>
 
@@ -100,7 +100,7 @@ export const SeedExchangeView: React.FC = () => {
           <div className="flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4" />
             <span>
-              Bạn đã đăng ký nhận thành công phần hạt: <strong>{claimedNotice}</strong>! Vui lòng liên hệ người tặng để nhận hàng.
+              {t('seedExClaimedToastPrefix')} <strong>{claimedNotice}</strong>{t('seedExClaimedToastSuffix')}
             </span>
           </div>
           <button onClick={() => setClaimedNotice(null)}>
@@ -112,11 +112,11 @@ export const SeedExchangeView: React.FC = () => {
       {/* Filter Tabs */}
       <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
         {[
-          { id: 'all', label: 'Tất cả hạt giống' },
-          { id: 'vegetable', label: 'Hạt rau củ quả' },
-          { id: 'flower', label: 'Hoa kiểng' },
-          { id: 'fruit', label: 'Cây giống ăn trái' },
-          { id: 'herb', label: 'Thảo dược & gia vị' }
+          { id: 'all', label: t('seedExCatAll') },
+          { id: 'vegetable', label: t('seedExCatVegetable') },
+          { id: 'flower', label: t('seedExCatFlower') },
+          { id: 'fruit', label: t('seedExCatFruit') },
+          { id: 'herb', label: t('seedExCatHerb') }
         ].map(cat => (
           <button
             key={cat.id}
@@ -156,7 +156,7 @@ export const SeedExchangeView: React.FC = () => {
                   />
                   <div className="absolute top-2.5 left-2.5">
                     <span className="px-2.5 py-1 rounded-lg text-[10px] font-extrabold uppercase bg-emerald-600 text-white shadow-sm">
-                      Miễn Phí 100%
+                      {t('seedExFreeBadge')}
                     </span>
                   </div>
                   <div className="absolute top-2.5 right-2.5">
@@ -165,7 +165,7 @@ export const SeedExchangeView: React.FC = () => {
                         isClaimed ? 'bg-zinc-800/80 text-white' : 'bg-black/60 text-white'
                       }`}
                     >
-                      {isClaimed ? 'Đã tặng hết' : seed.quantity}
+                      {isClaimed ? t('seedExOutBadge') : seed.quantity}
                     </span>
                   </div>
                 </div>
@@ -177,7 +177,7 @@ export const SeedExchangeView: React.FC = () => {
                       {seed.title}
                     </h3>
                     <p className="text-xs text-emerald-700 dark:text-emerald-400 font-semibold">
-                      Giống: {seed.variety}
+                      {t('seedExVarietyPrefix')} {seed.variety}
                     </p>
                   </div>
 
@@ -193,12 +193,12 @@ export const SeedExchangeView: React.FC = () => {
                     <div className="flex items-center gap-1.5">
                       <Package className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
                       <span>
-                        Vận chuyển:{' '}
+                        {t('seedExShippingPrefix')}{' '}
                         {seed.shippingOption === 'both'
-                          ? 'Gặp trực tiếp hoặc bưu điện gửi'
+                          ? t('seedExShipBoth')
                           : seed.shippingOption === 'post'
-                          ? 'Gửi bưu điện toàn quốc'
-                          : 'Nhận trực tiếp tại nhà'}
+                          ? t('seedExShipPost')
+                          : t('seedExShipDirect')}
                       </span>
                     </div>
                   </div>
@@ -225,7 +225,7 @@ export const SeedExchangeView: React.FC = () => {
                   }`}
                 >
                   <Gift className="w-3.5 h-3.5" />
-                  <span>{isClaimed ? 'Đã Nhận' : 'Đăng Ký Nhận Hạt'}</span>
+                  <span>{isClaimed ? t('seedExBtnClaimed') : t('seedExBtnClaim')}</span>
                 </button>
               </div>
             </div>
@@ -240,7 +240,7 @@ export const SeedExchangeView: React.FC = () => {
             <div className="flex items-center justify-between pb-2 border-b border-zinc-100 dark:border-zinc-800">
               <h3 className="font-bold text-sm text-zinc-900 dark:text-zinc-100 flex items-center gap-1.5">
                 <Gift className="w-4 h-4 text-emerald-600" />
-                <span>Đăng Tặng Hạt Giống Miễn Phí</span>
+                <span>{t('seedExModalTitle')}</span>
               </h3>
               <button onClick={() => setShowDonateModal(false)}>
                 <X className="w-5 h-5 text-zinc-400" />
@@ -250,12 +250,12 @@ export const SeedExchangeView: React.FC = () => {
             <form onSubmit={handleDonateSubmit} className="space-y-3 text-xs">
               <div>
                 <label className="font-semibold block mb-1 text-zinc-700 dark:text-zinc-300">
-                  Tên loại hạt giống / cây con
+                  {t('seedExLabelName')}
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="Ví dụ: Hạt ớt xiêm rừng, Hạt mướp khía ngọt..."
+                  placeholder={t('seedExPlaceholderName')}
                   value={title}
                   onChange={e => setTitle(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200"
@@ -265,28 +265,28 @@ export const SeedExchangeView: React.FC = () => {
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="font-semibold block mb-1 text-zinc-700 dark:text-zinc-300">
-                    Phân loại
+                    {t('seedExLabelCategory')}
                   </label>
                   <select
                     value={category}
                     onChange={e => setCategory(e.target.value as any)}
                     className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200"
                   >
-                    <option value="vegetable">Rau củ quả</option>
-                    <option value="flower">Hoa kiểng</option>
-                    <option value="fruit">Cây ăn trái</option>
-                    <option value="herb">Thảo dược & gia vị</option>
+                    <option value="vegetable">{t('seedExOptVeg')}</option>
+                    <option value="flower">{t('seedExOptFlower')}</option>
+                    <option value="fruit">{t('seedExOptFruit')}</option>
+                    <option value="herb">{t('seedExOptHerb')}</option>
                   </select>
                 </div>
                 <div>
                   <label className="font-semibold block mb-1 text-zinc-700 dark:text-zinc-300">
-                    Số lượng tặng
+                    {t('seedExLabelQty')}
                   </label>
                   <input
                     type="text"
                     value={quantity}
                     onChange={e => setQuantity(e.target.value)}
-                    placeholder="Ví dụ: 30 gói, 15 bầu cây"
+                    placeholder={t('seedExPlaceholderQty')}
                     className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200"
                   />
                 </div>
@@ -295,12 +295,12 @@ export const SeedExchangeView: React.FC = () => {
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="font-semibold block mb-1 text-zinc-700 dark:text-zinc-300">
-                    Tên người tặng
+                    {t('seedExLabelGiver')}
                   </label>
                   <input
                     type="text"
                     required
-                    placeholder="Anh Nam / Cô Hoa"
+                    placeholder={t('seedExPlaceholderGiver')}
                     value={giverName}
                     onChange={e => setGiverName(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200"
@@ -308,12 +308,12 @@ export const SeedExchangeView: React.FC = () => {
                 </div>
                 <div>
                   <label className="font-semibold block mb-1 text-zinc-700 dark:text-zinc-300">
-                    Số điện thoại / Zalo
+                    {t('seedExLabelPhone')}
                   </label>
                   <input
                     type="text"
                     required
-                    placeholder="0912..."
+                    placeholder={t('seedExPlaceholderPhone')}
                     value={giverPhone}
                     onChange={e => setGiverPhone(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200"
@@ -323,11 +323,11 @@ export const SeedExchangeView: React.FC = () => {
 
               <div>
                 <label className="font-semibold block mb-1 text-zinc-700 dark:text-zinc-300">
-                  Địa điểm tặng
+                  {t('seedExLabelLocation')}
                 </label>
                 <input
                   type="text"
-                  placeholder="Quận Bình Thạnh, TP.HCM / Đà Lạt..."
+                  placeholder={t('seedExPlaceholderLocation')}
                   value={location}
                   onChange={e => setLocation(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200"
@@ -336,13 +336,13 @@ export const SeedExchangeView: React.FC = () => {
 
               <div>
                 <label className="font-semibold block mb-1 text-zinc-700 dark:text-zinc-300">
-                  Mô tả thêm về giống cây & tỷ lệ nảy mầm
+                  {t('seedExLabelDesc')}
                 </label>
                 <textarea
                   rows={3}
                   value={description}
                   onChange={e => setDescription(e.target.value)}
-                  placeholder="Tỷ lệ nảy mầm >90%, thu hoạch từ quả vụ mùa này, cây thuần chủng..."
+                  placeholder={t('seedExPlaceholderDesc')}
                   className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 text-xs"
                 />
               </div>
@@ -353,13 +353,13 @@ export const SeedExchangeView: React.FC = () => {
                   onClick={() => setShowDonateModal(false)}
                   className="flex-1 py-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-bold"
                 >
-                  Hủy bỏ
+                  {t('cancel')}
                 </button>
                 <button
                   type="submit"
                   className="flex-1 py-2.5 rounded-xl bg-emerald-600 text-white font-bold hover:bg-emerald-700"
                 >
-                  Xác Nhận Đăng Tặng
+                  {t('seedExSubmitBtn')}
                 </button>
               </div>
             </form>

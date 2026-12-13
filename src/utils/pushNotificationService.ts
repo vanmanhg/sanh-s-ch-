@@ -1,4 +1,5 @@
-import { WeatherAlert, WeatherCondition, WeatherPestRiskAlert } from '../types';
+import { Language, WeatherAlert, WeatherCondition, WeatherPestRiskAlert } from '../types';
+import { JournalSmartReminder } from './journalSmartReminders';
 import {
   dispatchWorkboxPushNotification,
   ensureWebPushSubscription,
@@ -7,8 +8,10 @@ import {
 
 const STORAGE_KEY_ENABLED = 'nongtro_pest_push_enabled';
 const STORAGE_KEY_WEATHER_ENABLED = 'nongtro_weather_push_enabled';
+const STORAGE_KEY_JOURNAL_ENABLED = 'nongtro_journal_push_enabled';
 const STORAGE_KEY_HISTORY = 'nongtro_pest_notif_history';
 const STORAGE_KEY_WEATHER_HISTORY = 'nongtro_weather_notif_history';
+const STORAGE_KEY_JOURNAL_HISTORY = 'nongtro_journal_push_history';
 
 /**
  * Check if the browser environment supports Notifications API
@@ -75,6 +78,17 @@ export function isWeatherPushEnabled(): boolean {
 export function setWeatherPushEnabled(enabled: boolean): void {
   if (typeof window === 'undefined') return;
   localStorage.setItem(STORAGE_KEY_WEATHER_ENABLED, String(enabled));
+}
+
+export function isJournalPushEnabled(): boolean {
+  if (typeof window === 'undefined') return true;
+  const val = localStorage.getItem(STORAGE_KEY_JOURNAL_ENABLED);
+  return val === null ? true : val === 'true';
+}
+
+export function setJournalPushEnabled(enabled: boolean): void {
+  if (typeof window === 'undefined') return;
+  localStorage.setItem(STORAGE_KEY_JOURNAL_ENABLED, String(enabled));
 }
 
 /**
@@ -443,4 +457,127 @@ export async function sendDailyWateringReminderNotification(
   }
   return sent;
 }
+
+/**
+ * Dispatch push notifications for smart reminders synthesized from Growth Journal entries
+ */
+export async function sendJournalSmartRemindersPush(
+  reminders: JournalSmartReminder[],
+  options: { force?: boolean; language?: Language } = {}
+): Promise<boolean> {
+  if (reminders.length === 0) return false;
+  if (!isPushNotificationSupported()) return false;
+  if (!isJournalPushEnabled() && !options.force) return false;
+
+  const permission = Notification.permission;
+  if (permission !== 'granted') {
+    if (options.force) {
+      const granted = await requestPushNotificationPermission();
+      if (!granted) return false;
+    } else {
+      return false;
+    }
+  }
+
+  const top = reminders[0];
+  const signature = reminders
+    .slice(0, 4)
+    .map(r => `${r.id}:${r.urgency}`)
+    .join('|');
+  const now = Date.now();
+
+  if (!options.force) {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_JOURNAL_HISTORY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { at?: number; sig?: string };
+        const cooldownMs = 3 * 60 * 60 * 1000;
+        if (
+          typeof parsed.at === 'number' &&
+          now - parsed.at < cooldownMs &&
+          parsed.sig === signature
+        ) {
+          return false;
+        }
+      }
+    } catch {
+      // Ignore corrupt cache
+    }
+  }
+
+  const lang = options.language || 'vi';
+  const waterCount = reminders.filter(r => r.type === 'water').length;
+  const fertCount = reminders.filter(r => r.type === 'fertilize').length;
+  const hasUrgent = reminders.some(r => r.urgency === 'urgent');
+
+  let title = top.title;
+  let body = `${top.evidenceText} ${top.recommendedAction}`;
+
+  if (reminders.length > 1) {
+    if (lang === 'en') {
+      title = `Plant Journal Alert: ${reminders.length} care tasks due`;
+      body = `Watering: ${waterCount} · Fertilizing: ${fertCount}. Priority: ${top.title} — ${top.recommendedAction}`;
+    } else if (lang === 'zh') {
+      title = `生长日志智能提醒：${reminders.length} 项待养护`;
+      body = `浇水 ${waterCount} 项 · 施肥 ${fertCount} 项。优先：${top.title} — ${top.recommendedAction}`;
+    } else if (lang === 'km') {
+      title = `ការរំលឹកឆ្លាតវៃពីកំណត់ត្រា៖ ${reminders.length} កិច្ចការ`;
+      body = `ស្រោចទឹក ${waterCount} · ដាក់ជី ${fertCount}។ អាទិភាព៖ ${top.title}`;
+    } else if (lang === 'ja') {
+      title = `生育日誌リマインダー：${reminders.length}件のケア予定`;
+      body = `水やり ${waterCount}件・施肥 ${fertCount}件。優先: ${top.title} — ${top.recommendedAction}`;
+    } else if (lang === 'th') {
+      title = `แจ้งเตือนอัจฉริยะจากบันทึก: ${reminders.length} งานที่ต้องดูแล`;
+      body = `รดน้ำ: ${waterCount} · ใส่ปุ๋ย: ${fertCount} สำคัญสุด: ${top.title} — ${top.recommendedAction}`;
+    } else if (lang === 'ms') {
+      title = `Amaran Jurnal Tanaman: ${reminders.length} tugas perlu tindakan`;
+      body = `Siraman: ${waterCount} · Pembajaan: ${fertCount}. Keutamaan: ${top.title} — ${top.recommendedAction}`;
+    } else if (lang === 'id') {
+      title = `Pengingat Jurnal Tanaman: ${reminders.length} tugas perawatan`;
+      body = `Penyiraman: ${waterCount} · Pemupukan: ${fertCount}. Prioritas: ${top.title} — ${top.recommendedAction}`;
+    } else if (lang === 'hi') {
+      title = `पौधा डायरी अलर्ट: ${reminders.length} देखभाल कार्य बाकी`;
+      body = `सिंचाई: ${waterCount} · खाद: ${fertCount}। प्राथमिकता: ${top.title} — ${top.recommendedAction}`;
+    } else if (lang === 'pt') {
+      title = `Alerta do Diário de Cultivo: ${reminders.length} tarefas pendentes`;
+      body = `Rega: ${waterCount} · Adubação: ${fertCount}. Prioridade: ${top.title} — ${top.recommendedAction}`;
+    } else {
+      title = `Nhắc Nhở Từ Nhật Ký: ${reminders.length} việc chăm sóc cần làm`;
+      body = `Tưới nước: ${waterCount} · Bón phân: ${fertCount}. Ưu tiên: ${top.title} — ${top.recommendedAction}`;
+    }
+  }
+
+  playNotificationChime(hasUrgent);
+  const sent = await dispatchBrowserPush(
+    title,
+    body,
+    `journal-smart-${new Date().toISOString().slice(0, 10)}`,
+    '/pwa-192x192.png',
+    {
+      url: '/?tab=journal',
+      type: 'journal-smart-reminder',
+      plantIds: reminders.map(r => r.plantId),
+    },
+    {
+      category: 'general',
+      targetTab: 'journal',
+      level: hasUrgent ? 'warning' : 'info',
+      preferServerWebPush: options.force,
+    }
+  );
+
+  if (sent) {
+    try {
+      localStorage.setItem(
+        STORAGE_KEY_JOURNAL_HISTORY,
+        JSON.stringify({ at: now, sig: signature })
+      );
+    } catch {
+      // Ignore
+    }
+  }
+
+  return sent;
+}
+
 

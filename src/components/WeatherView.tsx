@@ -25,27 +25,35 @@ import {
   Clock,
   Check,
   X,
+  CalendarDays,
 } from 'lucide-react';
 
 interface WeatherViewProps {
   onPlantSelect?: (cropName: string) => void;
   onNavigateToDiagnosis?: () => void;
+  onOpenWeeklyDigest?: () => void;
 }
 
 const CITIES = [
-  'Đồng Bằng Sông Cửu Long / TP.HCM',
-  'Hà Nội & Miền Bắc',
-  'Đà Lạt & Tây Nguyên',
-  'Cần Thơ & Miền Tây',
-  'Đà Nẵng & Miền Trung',
-];
+  { key: 'Đồng Bằng Sông Cửu Long / TP.HCM', labelKey: 'cityMekong' },
+  { key: 'Hà Nội & Miền Bắc', labelKey: 'cityHanoi' },
+  { key: 'Đà Lạt & Tây Nguyên', labelKey: 'cityDalat' },
+  { key: 'Cần Thơ & Miền Tây', labelKey: 'cityCantho' },
+  { key: 'Đà Nẵng & Miền Trung', labelKey: 'cityDanang' },
+] as const;
 
-export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis }) => {
+export const WeatherView: React.FC<WeatherViewProps> = ({
+  onNavigateToDiagnosis,
+  onOpenWeeklyDigest,
+}) => {
   const {
     weather,
     setWeatherCity,
     weatherAlerts,
     dismissAlert,
+    dismissAllWeatherAlerts,
+    restoreDismissedAlerts,
+    dismissedUrgentCount,
     liveCropRecommendations,
     weatherAlertThresholds,
     updateWeatherAlertThresholds,
@@ -59,6 +67,7 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
     triggerExtremeWeatherPushCheck,
     simulateExtremeWeather,
     weatherPestAlerts,
+    dismissPestAlert,
     triggerPestPushCheck,
     requestPushPermission,
     pushNotificationPermission,
@@ -86,11 +95,11 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
 
   const handleUseMyLocation = () => {
     if (!navigator.geolocation) {
-      setGpsStatus('Trình duyệt không hỗ trợ định vị GPS.');
+      setGpsStatus(t('weatherGpsUnsupported'));
       return;
     }
     setIsLocating(true);
-    setGpsStatus('Đang lấy tọa độ GPS vườn của bạn...');
+    setGpsStatus(t('weatherGpsLocatingMsg'));
     navigator.geolocation.getCurrentPosition(
       async pos => {
         const lat = Number(pos.coords.latitude.toFixed(4));
@@ -98,13 +107,13 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
         await refreshLiveWeather({
           lat,
           lng,
-          city: `Vị trí GPS vườn (${lat}, ${lng})`,
+          city: t('weatherGpsCityFormat', { lat, lng }),
         });
-        setGpsStatus(`Đã đồng bộ thời tiết tại tọa độ vườn (${lat}, ${lng}).`);
+        setGpsStatus(t('weatherGpsSyncedMsg', { lat, lng }));
         setIsLocating(false);
       },
       () => {
-        setGpsStatus('Không thể truy cập vị trí GPS (vui lòng cấp quyền vị trí hoặc chọn vùng).');
+        setGpsStatus(t('weatherGpsDeniedMsg'));
         setIsLocating(false);
       },
       { enableHighAccuracy: true, timeout: 8000 }
@@ -113,21 +122,13 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
 
   const handleTestPestNotification = async () => {
     const sent = await triggerPestPushCheck(true);
-    setPestNotifFeedback(
-      sent
-        ? 'Đã gửi thông báo đẩy sâu bệnh!'
-        : 'Vui lòng cấp quyền Thông báo trên trình duyệt để nhận cảnh báo.'
-    );
+    setPestNotifFeedback(sent ? t('weatherPestPushSent') : t('weatherPestPushDenied'));
     setTimeout(() => setPestNotifFeedback(null), 3500);
   };
 
   const handleTestExtremeWeatherNotification = async () => {
     const sent = await triggerExtremeWeatherPushCheck(true);
-    setWeatherNotifFeedback(
-      sent
-        ? 'Đã phát thông báo đẩy cảnh báo thời tiết khắc nghiệt!'
-        : 'Vui lòng cấp quyền Thông báo trên trình duyệt để nhận cảnh báo đẩy.'
-    );
+    setWeatherNotifFeedback(sent ? t('weatherExtremePushSent') : t('weatherExtremePushDenied'));
     setTimeout(() => setWeatherNotifFeedback(null), 4000);
   };
 
@@ -138,12 +139,10 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
     try {
       await updateWeatherAlertThresholds(draftThresholds);
       setThresholdSavedNotice(
-        user
-          ? 'Đã lưu ngưỡng cảnh báo lên Firebase Firestore & áp dụng kiểm tra tự động.'
-          : 'Đã lưu ngưỡng cảnh báo trên thiết bị.'
+        user ? t('weatherThresholdSavedCloud') : t('weatherThresholdSavedLocal')
       );
     } catch {
-      setThresholdSavedNotice('Đã áp dụng trên thiết bị (chưa đồng bộ được Firebase).');
+      setThresholdSavedNotice(t('weatherThresholdSavedLocalOnly'));
     } finally {
       setIsSavingThresholds(false);
       setTimeout(() => setThresholdSavedNotice(null), 4000);
@@ -160,7 +159,7 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
       addCareLog(pid, {
         date: nowIso,
         type: 'pest_control',
-        notes: `[Bảo vệ thời tiết: ${title}] ${action}`,
+        notes: t('weatherLogNotePrefix', { title, action }),
       });
     });
     setLoggedAlertIds(prev => ({ ...prev, [alertId]: true }));
@@ -177,16 +176,16 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
 
   const conditionLabel =
     weather.condition === 'storm'
-      ? 'Cảnh báo mưa bão / dông mạnh'
+      ? t('weatherCondStorm')
       : weather.condition === 'heatwave'
-      ? 'Nắng nóng cực đoan'
+      ? t('weatherCondHeatwave')
       : weather.condition === 'frost'
-      ? 'Rét đậm / Sương muối'
+      ? t('weatherCondFrost')
       : weather.condition === 'rainy'
-      ? 'Có mưa rào rải rác'
+      ? t('weatherCondRainy')
       : weather.condition === 'sunny'
-      ? 'Trời quang nắng ấm'
-      : 'Nhiều mây ôn hòa';
+      ? t('weatherCondSunny')
+      : t('weatherCondMildCloudy');
 
   const syncedTimeFormatted = lastWeatherSyncAt
     ? new Date(lastWeatherSyncAt).toLocaleTimeString(localeTag, {
@@ -213,16 +212,16 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
         <div className="flex flex-wrap items-center gap-1.5 w-full lg:w-auto">
           {CITIES.map(c => (
             <button
-              key={c}
+              key={c.key}
               type="button"
-              onClick={() => setWeatherCity(c)}
+              onClick={() => setWeatherCity(c.key)}
               className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                weather.city === c
+                weather.city === c.key
                   ? 'bg-emerald-600 text-white font-bold shadow-xs'
                   : 'bg-white dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-700'
               }`}
             >
-              {c.split('/')[0].trim()}
+              {t(c.labelKey)}
             </button>
           ))}
           <button
@@ -234,6 +233,17 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
             <NavigationIcon className="w-3.5 h-3.5" />
             <span>{isLocating ? t('weatherLocatingBtn') : t('weatherGpsBtn')}</span>
           </button>
+
+          {onOpenWeeklyDigest && (
+            <button
+              type="button"
+              onClick={onOpenWeeklyDigest}
+              className="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900 flex items-center gap-1 cursor-pointer"
+            >
+              <CalendarDays className="w-3.5 h-3.5" />
+              <span>{t('weatherWeeklyDigestBtn')}</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -265,10 +275,10 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
               </span>
               <span className="px-2 py-0.5 rounded-lg bg-white/15 text-[11px] font-bold">
                 {activeWeatherPreset !== 'live'
-                  ? 'Đang mô phỏng tình huống khẩn cấp'
+                  ? t('weatherBadgeSimulating')
                   : weather.isLive
-                  ? `Trực tuyến • ${syncedTimeFormatted}`
-                  : 'Dữ liệu dự phòng'}
+                  ? t('weatherBadgeLive', { time: syncedTimeFormatted })
+                  : t('weatherBadgeFallback')}
               </span>
             </div>
 
@@ -359,6 +369,17 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
               <Bell className="w-3.5 h-3.5 text-amber-600" />
               <span>{t('weatherSendPushBtn')}</span>
             </button>
+
+            {onOpenWeeklyDigest && (
+              <button
+                type="button"
+                onClick={onOpenWeeklyDigest}
+                className="px-3.5 py-1.5 rounded-xl bg-emerald-950/50 hover:bg-emerald-950/70 border border-white/25 text-white font-bold transition-colors flex items-center gap-1.5 cursor-pointer"
+              >
+                <CalendarDays className="w-3.5 h-3.5 text-emerald-300" />
+                <span>{t('weatherWeeklyDigestBtn')}</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -427,7 +448,7 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
         <form onSubmit={handleSaveThresholds} className="grid grid-cols-2 md:grid-cols-5 gap-3 items-end">
           <div>
             <label className="block text-[11px] font-bold text-zinc-600 dark:text-zinc-400 mb-1">
-              Nắng nóng (&ge; °C)
+              {t('weatherInputHeatLabel')}
             </label>
             <input
               type="number"
@@ -445,7 +466,7 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
           </div>
           <div>
             <label className="block text-[11px] font-bold text-zinc-600 dark:text-zinc-400 mb-1">
-              Mưa lớn 24h (&ge; mm)
+              {t('weatherInputRainLabel')}
             </label>
             <input
               type="number"
@@ -463,7 +484,7 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
           </div>
           <div>
             <label className="block text-[11px] font-bold text-zinc-600 dark:text-zinc-400 mb-1">
-              Gió giật (&ge; km/h)
+              {t('weatherInputWindLabel')}
             </label>
             <input
               type="number"
@@ -481,7 +502,7 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
           </div>
           <div>
             <label className="block text-[11px] font-bold text-zinc-600 dark:text-zinc-400 mb-1">
-              Rét đậm (&le; °C)
+              {t('weatherInputColdLabel')}
             </label>
             <input
               type="number"
@@ -528,7 +549,7 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
               }`}
             >
               <CloudLightning className="w-3.5 h-3.5 text-indigo-500" />
-              <span>Thử Bão 48mm</span>
+              <span>{t('weatherSimStormBtn')}</span>
             </button>
 
             <button
@@ -541,7 +562,7 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
               }`}
             >
               <ThermometerSun className="w-3.5 h-3.5 text-orange-500" />
-              <span>Thử Nắng 39°C</span>
+              <span>{t('weatherSimHeatBtn')}</span>
             </button>
 
             <button
@@ -554,7 +575,7 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
               }`}
             >
               <Snowflake className="w-3.5 h-3.5 text-sky-500" />
-              <span>Thử Rét 9°C</span>
+              <span>{t('weatherSimFrostBtn')}</span>
             </button>
 
             {activeWeatherPreset !== 'live' && (
@@ -563,7 +584,7 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
                 onClick={() => simulateExtremeWeather('live')}
                 className="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
               >
-                Khôi phục Thời Tiết Thực Tế
+                {t('weatherRestoreLiveBtn')}
               </button>
             )}
           </div>
@@ -572,11 +593,33 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
 
       {/* Weather Warnings List */}
       <div className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-bold text-sm sm:text-base text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 text-amber-500" />
-            <span>Cảnh Báo Khí Tượng & Phương Án Bảo Vệ Cây Trồng ({weatherAlerts.length})</span>
+            <span>{t('weatherAlertsSectionHeading', { count: weatherAlerts.length })}</span>
           </h3>
+          <div className="flex flex-wrap items-center gap-2">
+            {dismissedUrgentCount > 0 && (
+              <button
+                type="button"
+                onClick={restoreDismissedAlerts}
+                className="px-2.5 py-1 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>{t('restoreDismissedAlertsBtn', { count: dismissedUrgentCount })}</span>
+              </button>
+            )}
+            {weatherAlerts.length > 0 && (
+              <button
+                type="button"
+                onClick={dismissAllWeatherAlerts}
+                className="px-2.5 py-1 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+                <span>{t('dismissAllUrgentBtn')}</span>
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -607,8 +650,9 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
                       <button
                         type="button"
                         onClick={() => dismissAlert(alert.id)}
-                        title="Ẩn cảnh báo"
-                        className="p-1 rounded-lg text-zinc-400 hover:text-zinc-600 cursor-pointer"
+                        aria-label={t('weatherDismissAlertTitle')}
+                        title={t('weatherDismissAlertTitle')}
+                        className="min-w-[30px] min-h-[30px] flex items-center justify-center rounded-lg text-zinc-400 hover:text-zinc-700 hover:bg-black/5 dark:text-zinc-400 dark:hover:text-white dark:hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 transition-colors cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -619,10 +663,10 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
                   </p>
                   <div className="text-xs bg-white dark:bg-zinc-900 p-3 rounded-xl border border-zinc-200 dark:border-zinc-800 space-y-1.5">
                     <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                      <strong>Cây cần bảo vệ:</strong> {alert.affectedPlants}
+                      <strong>{t('weatherAffectedPlantsLabel')}</strong> {alert.affectedPlants}
                     </div>
                     <div className="text-emerald-700 dark:text-emerald-400 font-bold text-xs">
-                      <strong>Biện pháp ngay:</strong> {alert.recommendedAction}
+                      <strong>{t('weatherImmediateActionLabel')}</strong> {alert.recommendedAction}
                     </div>
                   </div>
                 </div>
@@ -649,7 +693,7 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
                         }`}
                       >
                         {isLogged ? <Check className="w-3 h-3" /> : <BookmarkCheck className="w-3 h-3" />}
-                        <span>{isLogged ? 'Đã ghi nhật ký' : 'Ghi nhật ký bảo vệ'}</span>
+                        <span>{isLogged ? t('weatherLoggedActionBtn') : t('weatherLogActionBtn')}</span>
                       </button>
                     )}
 
@@ -660,7 +704,7 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
                         className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-rose-600 hover:bg-rose-700 text-white flex items-center gap-1 cursor-pointer"
                       >
                         <Stethoscope className="w-3 h-3" />
-                        <span>Chẩn đoán lá ngay</span>
+                        <span>{t('weatherDiagnoseLeafBtn')}</span>
                       </button>
                     )}
                   </div>
@@ -680,13 +724,13 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
             </div>
             <div>
               <h3 className="font-extrabold text-sm sm:text-base text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
-                <span>Dự Báo & Cảnh Báo Sâu Bệnh Theo Thời Tiết</span>
+                <span>{t('weatherPestSectionTitle')}</span>
                 <span className="px-2 py-0.5 rounded-lg text-[10px] font-extrabold bg-rose-600 text-white">
-                  {weatherPestAlerts.length} rủi ro
+                  {t('weatherPestRisksCount', { count: weatherPestAlerts.length })}
                 </span>
               </h3>
               <p className="text-xs text-zinc-500">
-                Phân tích dịch tễ học nông nghiệp theo nhiệt độ {weather.temp}°C và độ ẩm {weather.humidity}% đối với các cây trong vườn của bạn
+                {t('weatherPestSectionDesc', { temp: weather.temp, humidity: weather.humidity })}
               </p>
             </div>
           </div>
@@ -698,14 +742,14 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
               className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-all flex items-center gap-1.5 shadow-xs cursor-pointer"
             >
               <Bell className="w-3.5 h-3.5" />
-              <span>{pestNotifFeedback || 'Gửi Cảnh Báo Sâu Bệnh'}</span>
+              <span>{pestNotifFeedback || t('weatherSendPestAlertBtn')}</span>
             </button>
           </div>
         </div>
 
         {weatherPestAlerts.length === 0 ? (
           <div className="p-6 text-center rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900/40 text-xs">
-            Điều kiện thời tiết hiện tại thuận lợi, chưa phát hiện nguy cơ bùng phát dịch bệnh cao trên các cây trồng bạn đang theo dõi.
+            {t('weatherNoPestRisks')}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
@@ -727,9 +771,20 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
                         <span className="font-extrabold text-xs sm:text-sm text-zinc-900 dark:text-zinc-100 truncate">
                           {alert.plantName}
                         </span>
-                        <span className="px-2 py-0.5 rounded text-[10px] font-extrabold bg-rose-600 text-white shrink-0">
-                          Nguy cơ {alert.riskScore}%
-                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="px-2 py-0.5 rounded text-[10px] font-extrabold bg-rose-600 text-white shrink-0">
+                            {t('weatherPestRiskScoreBadge', { score: alert.riskScore })}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => dismissPestAlert(alert.id)}
+                            aria-label={t('pestBannerDismiss')}
+                            title={t('pestBannerDismiss')}
+                            className="min-w-[28px] min-h-[28px] flex items-center justify-center rounded-lg text-zinc-400 hover:text-zinc-700 hover:bg-black/5 dark:text-zinc-400 dark:hover:text-white dark:hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 transition-colors cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                       <h4 className="text-xs font-bold text-rose-700 dark:text-rose-400 mt-0.5 line-clamp-1">
                         {alert.pestDiseaseName}
@@ -741,26 +796,30 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
                   </div>
 
                   <p className="text-xs text-zinc-600 dark:text-zinc-300 bg-white/80 dark:bg-zinc-900/60 p-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 leading-relaxed">
-                    <strong>Cơ chế thời tiết:</strong> {alert.weatherCondition.description}
+                    <strong>{t('weatherMechanismLabel')}</strong> {alert.weatherCondition.description}
                   </p>
 
                   <div className="text-xs bg-amber-50 dark:bg-amber-950/40 p-2.5 rounded-xl border border-amber-200/60 dark:border-amber-900/40 text-amber-900 dark:text-amber-200">
-                    <strong>Hành động khẩn cấp:</strong> {alert.immediateAction}
+                    <strong>{t('weatherUrgentActionLabel')}</strong> {alert.immediateAction}
                   </div>
                 </div>
 
                 <div className="pt-2 border-t border-rose-200/60 dark:border-rose-900/40 flex items-center justify-between text-[11px]">
-                  <span className="text-zinc-500">Độ ẩm kích hoạt: {alert.weatherCondition.humidity}%</span>
+                  <span className="text-zinc-500">
+                    {t('weatherTriggerHumidityLabel', { humidity: alert.weatherCondition.humidity })}
+                  </span>
                   {onNavigateToDiagnosis ? (
                     <button
                       type="button"
                       onClick={onNavigateToDiagnosis}
                       className="text-rose-700 dark:text-rose-400 font-bold hover:underline cursor-pointer"
                     >
-                      Chụp ảnh kiểm tra bệnh &rarr;
+                      {t('weatherPhotoInspectLink')}
                     </button>
                   ) : (
-                    <span className="text-rose-700 dark:text-rose-400 font-bold">Cần kiểm tra tán lá</span>
+                    <span className="text-rose-700 dark:text-rose-400 font-bold">
+                      {t('weatherCheckCanopyNote')}
+                    </span>
                   )}
                 </div>
               </div>
@@ -777,10 +836,14 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
           </div>
           <div>
             <h3 className="font-extrabold text-sm sm:text-base text-zinc-900 dark:text-zinc-100">
-              Gợi Ý Cây Trồng Phù Hợp Với Thời Tiết Hiện Tại
+              {t('weatherCropRecTitle')}
             </h3>
             <p className="text-xs text-zinc-500">
-              Phân tích trực tiếp theo nhiệt độ {weather.temp}°C, độ ẩm {weather.humidity}% tại {weather.city}
+              {t('weatherCropRecDesc', {
+                temp: weather.temp,
+                humidity: weather.humidity,
+                city: weather.city,
+              })}
             </p>
           </div>
         </div>
@@ -799,7 +862,7 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
                   {crop.crop}
                 </h4>
                 <div className="text-[11px] text-zinc-500 mt-1">
-                  Thu hoạch: <strong>{crop.growthDays}</strong>
+                  {t('weatherHarvestLabel')} <strong>{crop.growthDays}</strong>
                 </div>
                 <p className="text-[11px] text-zinc-600 dark:text-zinc-300 mt-1 leading-relaxed">
                   {crop.tip}
@@ -807,8 +870,12 @@ export const WeatherView: React.FC<WeatherViewProps> = ({ onNavigateToDiagnosis 
               </div>
 
               <div className="pt-2 border-t border-zinc-100 dark:border-zinc-700/60 flex items-center justify-between text-[11px]">
-                <span className="text-zinc-400">Độ khó: {crop.difficulty}</span>
-                <span className="text-emerald-600 dark:text-emerald-400 font-bold">Phù hợp cao</span>
+                <span className="text-zinc-400">
+                  {t('weatherDifficultyLabel', { diff: crop.difficulty })}
+                </span>
+                <span className="text-emerald-600 dark:text-emerald-400 font-bold">
+                  {t('weatherHighSuitability')}
+                </span>
               </div>
             </div>
           ))}

@@ -61,7 +61,7 @@ service cloud.firestore {
         && isBoundedString(data.displayName, 1, 100)
         && (!('photoURL' in data) || isBoundedString(data.photoURL, 0, 500))
         && (!('preferredTheme' in data) || data.preferredTheme in ['light', 'dark'])
-        && (!('preferredLanguage' in data) || data.preferredLanguage in ['vi', 'en', 'zh', 'km', 'ja'])
+        && (!('preferredLanguage' in data) || data.preferredLanguage in ['vi', 'en', 'zh', 'km', 'ja', 'th', 'ms', 'id', 'hi', 'pt'])
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -88,17 +88,28 @@ service cloud.firestore {
           'ownerId',
           'plantId',
           'plantName',
+          'scientificName',
           'diseaseName',
           'pathogenType',
           'severity',
           'confidence',
           'isHealthy',
+          'affectedAreaPercent',
+          'spreadRisk',
+          'quarantineRecommended',
+          'immediateAction',
+          'firstAidTiming',
           'causes',
           'symptoms',
           'treatmentSteps',
           'organicTreatment',
           'chemicalTreatment',
           'prevention',
+          'lightRequirement',
+          'waterRequirement',
+          'wateringFrequencyDays',
+          'soilType',
+          'fertilizerSchedule',
           'farmerNotes',
           'thumbnailDataUrl',
           'status',
@@ -110,11 +121,17 @@ service cloud.firestore {
         && data.ownerId == request.auth.uid
         && (!('plantId' in data) || isBoundedString(data.plantId, 0, 128))
         && isBoundedString(data.plantName, 1, 120)
+        && (!('scientificName' in data) || isBoundedString(data.scientificName, 0, 160))
         && isBoundedString(data.diseaseName, 1, 160)
         && isBoundedString(data.pathogenType, 1, 60)
         && data.severity in ['Nhẹ', 'Trung bình', 'Nghiêm trọng', 'Khỏe mạnh']
         && data.confidence is int && data.confidence >= 0 && data.confidence <= 100
         && data.isHealthy is bool
+        && (!('affectedAreaPercent' in data) || (data.affectedAreaPercent is int && data.affectedAreaPercent >= 0 && data.affectedAreaPercent <= 100))
+        && (!('spreadRisk' in data) || data.spreadRisk in ['low', 'medium', 'high'])
+        && (!('quarantineRecommended' in data) || data.quarantineRecommended is bool)
+        && (!('immediateAction' in data) || isBoundedString(data.immediateAction, 0, 500))
+        && (!('firstAidTiming' in data) || isBoundedString(data.firstAidTiming, 0, 100))
         && isBoundedString(data.causes, 0, 1000)
         && isBoundedStringArray(data.symptoms, 10, 300)
         && (!('treatmentSteps' in data) || (
@@ -125,6 +142,11 @@ service cloud.firestore {
         && isBoundedStringArray(data.organicTreatment, 10, 400)
         && isBoundedStringArray(data.chemicalTreatment, 10, 400)
         && isBoundedStringArray(data.prevention, 10, 300)
+        && (!('lightRequirement' in data) || isBoundedString(data.lightRequirement, 0, 300))
+        && (!('waterRequirement' in data) || isBoundedString(data.waterRequirement, 0, 300))
+        && (!('wateringFrequencyDays' in data) || (data.wateringFrequencyDays is int && data.wateringFrequencyDays >= 1 && data.wateringFrequencyDays <= 30))
+        && (!('soilType' in data) || isBoundedString(data.soilType, 0, 300))
+        && (!('fertilizerSchedule' in data) || isBoundedString(data.fertilizerSchedule, 0, 300))
         && (!('farmerNotes' in data) || isBoundedString(data.farmerNotes, 0, 500))
         && (!('thumbnailDataUrl' in data) || isBoundedString(data.thumbnailDataUrl, 0, 150000))
         && data.status in ['active', 'treating', 'resolved']
@@ -249,7 +271,7 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['preferredTheme', 'preferredLanguage', 'updatedAt'])
         );
 
-      allow delete: if false;
+      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
     }
 
     match /diagnoses/{diagnosisId} {
@@ -313,7 +335,7 @@ service cloud.firestore {
           'updatedAt'
         ]);
 
-      allow delete: if false;
+      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
     }
 
     match /growthJournals/{entryId} {
@@ -352,6 +374,326 @@ service cloud.firestore {
       allow delete: if isVerifiedUser()
         && isValidId(entryId)
         && isOwner(existing().ownerId);
+    }
+
+    // ==================== FORUM, COMMENTS, TRADE INQUIRIES & SOCIAL PROFILES ====================
+    function isValidSocialChannelsMap(channels) {
+      return channels is map
+        && channels.keys().hasOnly(['facebook', 'zalo', 'telegram', 'whatsapp', 'instagram', 'line', 'tiktok'])
+        && (!('facebook' in channels) || isBoundedString(channels.facebook, 0, 160))
+        && (!('zalo' in channels) || isBoundedString(channels.zalo, 0, 160))
+        && (!('telegram' in channels) || isBoundedString(channels.telegram, 0, 160))
+        && (!('whatsapp' in channels) || isBoundedString(channels.whatsapp, 0, 160))
+        && (!('instagram' in channels) || isBoundedString(channels.instagram, 0, 160))
+        && (!('line' in channels) || isBoundedString(channels.line, 0, 160))
+        && (!('tiktok' in channels) || isBoundedString(channels.tiktok, 0, 160));
+    }
+
+    function isValidTradeSummary(summary) {
+      return summary is map
+        && summary.keys().hasAll(['tradeType', 'productName', 'priceVnd', 'unit', 'quantityLabel', 'tradeStatus'])
+        && summary.keys().hasOnly(['tradeType', 'productName', 'priceVnd', 'unit', 'quantityLabel', 'certification', 'harvestDate', 'tradeStatus'])
+        && summary.tradeType in ['sell', 'buy']
+        && isBoundedString(summary.productName, 1, 140)
+        && summary.priceVnd is int && summary.priceVnd >= 0 && summary.priceVnd <= 500000000
+        && isBoundedString(summary.unit, 1, 40)
+        && isBoundedString(summary.quantityLabel, 1, 80)
+        && (!('certification' in summary) || isBoundedString(summary.certification, 0, 60))
+        && (!('harvestDate' in summary) || isBoundedString(summary.harvestDate, 0, 40))
+        && summary.tradeStatus in ['open', 'reserved', 'sold'];
+    }
+
+    function isValidForumPost(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'visibility',
+          'category',
+          'title',
+          'content',
+          'authorName',
+          'authorRole',
+          'regionLabel',
+          'likesCount',
+          'commentsCount',
+          'sharesCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'visibility',
+          'category',
+          'title',
+          'content',
+          'authorName',
+          'authorRole',
+          'authorBadge',
+          'regionLabel',
+          'tags',
+          'imageUrls',
+          'isSolved',
+          'likesCount',
+          'commentsCount',
+          'sharesCount',
+          'tradeSummary',
+          'socialChannels',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.visibility == 'public'
+        && data.category in ['qa', 'seed_exchange', 'experience', 'showcase', 'produce_trade']
+        && isBoundedString(data.title, 1, 180)
+        && isBoundedString(data.content, 1, 4000)
+        && isBoundedString(data.authorName, 1, 100)
+        && data.authorRole in ['farmer', 'expert', 'gardener']
+        && (!('authorBadge' in data) || isBoundedString(data.authorBadge, 0, 80))
+        && isBoundedString(data.regionLabel, 1, 120)
+        && (!('tags' in data) || isBoundedStringArray(data.tags, 6, 40))
+        && (!('imageUrls' in data) || isBoundedStringArray(data.imageUrls, 4, 220000))
+        && (!('isSolved' in data) || data.isSolved is bool)
+        && data.likesCount is int && data.likesCount >= 0 && data.likesCount <= 1000000
+        && data.commentsCount is int && data.commentsCount >= 0 && data.commentsCount <= 100000
+        && data.sharesCount is int && data.sharesCount >= 0 && data.sharesCount <= 1000000
+        && (!('tradeSummary' in data) || isValidTradeSummary(data.tradeSummary))
+        && (!('socialChannels' in data) || isValidSocialChannelsMap(data.socialChannels))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidForumComment(data) {
+      return data.keys().hasAll([
+          'postId',
+          'ownerId',
+          'authorName',
+          'authorRole',
+          'content',
+          'isExpert',
+          'isHelpfulSolution',
+          'likesCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'postId',
+          'ownerId',
+          'authorName',
+          'authorRole',
+          'content',
+          'isExpert',
+          'isHelpfulSolution',
+          'likesCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.postId)
+        && isValidId(data.ownerId)
+        && isBoundedString(data.authorName, 1, 100)
+        && data.authorRole in ['farmer', 'expert', 'gardener', 'ai']
+        && isBoundedString(data.content, 1, 2000)
+        && data.isExpert is bool
+        && data.isHelpfulSolution is bool
+        && data.likesCount is int && data.likesCount >= 0 && data.likesCount <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTradeInquiry(data) {
+      return data.keys().hasAll([
+          'buyerId',
+          'sellerId',
+          'postId',
+          'buyerName',
+          'sellerName',
+          'productName',
+          'tradeType',
+          'quantityCount',
+          'unit',
+          'agreedPriceVnd',
+          'totalVnd',
+          'deliveryMethod',
+          'preferredSocialPlatform',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'buyerId',
+          'sellerId',
+          'postId',
+          'buyerName',
+          'sellerName',
+          'productName',
+          'tradeType',
+          'quantityCount',
+          'unit',
+          'agreedPriceVnd',
+          'totalVnd',
+          'deliveryMethod',
+          'preferredSocialPlatform',
+          'contactNote',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.buyerId)
+        && isValidId(data.sellerId)
+        && isValidId(data.postId)
+        && isBoundedString(data.buyerName, 1, 100)
+        && isBoundedString(data.sellerName, 1, 100)
+        && isBoundedString(data.productName, 1, 140)
+        && data.tradeType in ['sell', 'buy']
+        && data.quantityCount is int && data.quantityCount >= 1 && data.quantityCount <= 100000
+        && isBoundedString(data.unit, 1, 40)
+        && data.agreedPriceVnd is int && data.agreedPriceVnd >= 0 && data.agreedPriceVnd <= 500000000
+        && data.totalVnd is int && data.totalVnd >= 0 && data.totalVnd <= 2000000000
+        && data.deliveryMethod in ['pickup', 'local_delivery', 'express_post']
+        && data.preferredSocialPlatform in ['facebook', 'zalo', 'telegram', 'whatsapp', 'instagram', 'line', 'tiktok', 'in_app']
+        && (!('contactNote' in data) || isBoundedString(data.contactNote, 0, 300))
+        && data.status in ['pending', 'accepted', 'completed', 'cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSocialProfile(data) {
+      return data.keys().hasAll(['uid', 'role', 'regionLabel', 'autoCrossPost', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'role', 'regionLabel', 'bio', 'specialtyCrops', 'socialChannels', 'autoCrossPost', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.role in ['farmer', 'expert', 'gardener']
+        && isBoundedString(data.regionLabel, 1, 120)
+        && (!('bio' in data) || isBoundedString(data.bio, 0, 280))
+        && (!('specialtyCrops' in data) || isBoundedStringArray(data.specialtyCrops, 6, 40))
+        && (!('socialChannels' in data) || isValidSocialChannelsMap(data.socialChannels))
+        && data.autoCrossPost is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /forumPosts/{postId} {
+      allow get: if isSignedIn() && isValidId(postId) && existing().visibility == 'public';
+      allow list: if isSignedIn() && existing().visibility == 'public';
+
+      allow create: if isVerifiedUser()
+        && isValidId(postId)
+        && isValidForumPost(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().likesCount == 0
+        && incoming().commentsCount == 0
+        && incoming().sharesCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update: if isVerifiedUser()
+        && isValidId(postId)
+        && isValidForumPost(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(existing().ownerId) && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'tags', 'isSolved', 'tradeSummary', 'socialChannels', 'updatedAt'])) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt']) && (incoming().likesCount == existing().likesCount + 1 || incoming().likesCount == existing().likesCount - 1)) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['sharesCount', 'updatedAt']) && incoming().sharesCount == existing().sharesCount + 1) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt']) && incoming().commentsCount == existing().commentsCount + 1)
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(postId)
+        && isOwner(existing().ownerId);
+
+      match /comments/{commentId} {
+        allow get: if isSignedIn() && isValidId(postId) && isValidId(commentId) && existing().postId == postId;
+        allow list: if isSignedIn() && existing().postId == postId;
+
+        allow create: if isVerifiedUser()
+          && isValidId(postId)
+          && isValidId(commentId)
+          && isValidForumComment(incoming())
+          && incoming().postId == postId
+          && incoming().ownerId == request.auth.uid
+          && incoming().likesCount == 0
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/forumPosts/$(postId));
+
+        allow update: if isVerifiedUser()
+          && isValidId(postId)
+          && isValidId(commentId)
+          && isValidForumComment(incoming())
+          && incoming().postId == existing().postId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (isOwner(existing().ownerId) && incoming().diff(existing()).affectedKeys().hasOnly(['content', 'updatedAt'])) ||
+            (get(/databases/$(database)/documents/forumPosts/$(postId)).data.ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['isHelpfulSolution', 'updatedAt'])) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt']) && (incoming().likesCount == existing().likesCount + 1 || incoming().likesCount == existing().likesCount - 1))
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidId(postId)
+          && isValidId(commentId)
+          && isOwner(existing().ownerId);
+      }
+    }
+
+    match /tradeInquiries/{inquiryId} {
+      allow get: if isSignedIn() && isValidId(inquiryId) && (isOwner(existing().buyerId) || isOwner(existing().sellerId));
+      allow list: if isSignedIn() && (existing().buyerId == request.auth.uid || existing().sellerId == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(inquiryId)
+        && isValidTradeInquiry(incoming())
+        && incoming().buyerId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update: if isVerifiedUser()
+        && isValidId(inquiryId)
+        && isValidTradeInquiry(incoming())
+        && !(existing().status in ['completed', 'cancelled'])
+        && incoming().buyerId == existing().buyerId
+        && incoming().sellerId == existing().sellerId
+        && incoming().postId == existing().postId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(existing().sellerId) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) && incoming().status in ['accepted', 'completed', 'cancelled']) ||
+          (isOwner(existing().buyerId) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) && incoming().status == 'cancelled')
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(inquiryId)
+        && isOwner(existing().buyerId)
+        && existing().status == 'pending';
+    }
+
+    match /socialProfiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidSocialProfile(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidSocialProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'regionLabel', 'bio', 'specialtyCrops', 'socialChannels', 'autoCrossPost', 'updatedAt']);
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
     }
   }
 }

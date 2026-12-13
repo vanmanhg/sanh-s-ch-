@@ -16,6 +16,17 @@ import {
   ExpertThread,
   ExpertQAQuestion
 } from '../types';
+import forumProduceHarvestImg from '../assets/images/forum_produce_harvest_1795522439318.jpg';
+import forumExpertWorkshopImg from '../assets/images/forum_expert_workshop_1795522439878.jpg';
+import forumHydroponicGardenImg from '../assets/images/forum_hydroponic_garden_1795522440351.jpg';
+import forumSeedPacketsImg from '../assets/images/forum_seed_packets_1795522440377.jpg';
+
+export const FORUM_PRESET_IMAGES = [
+  { labelKey: 'forumImgProduceBasket', url: forumProduceHarvestImg },
+  { labelKey: 'forumImgExpertGreenhouse', url: forumExpertWorkshopImg },
+  { labelKey: 'forumImgBalconyGarden', url: forumHydroponicGardenImg },
+  { labelKey: 'forumImgSeedPackets', url: forumSeedPacketsImg },
+] as const;
 
 export const INITIAL_PLANTS: Plant[] = [
   {
@@ -171,34 +182,166 @@ export const WEATHER_ALERTS: WeatherAlert[] = [
 
 export const INITIAL_POSTS: CommunityPost[] = [
   {
+    id: 'post-trade-1',
+    ownerId: 'demo-farmer-bentre',
+    category: 'produce_trade',
+    title: 'Thu hoạch sáng nay: Bưởi da xanh hữu cơ & Cà chua bi chín cây giao trực tiếp từ vườn',
+    author: {
+      name: 'Nông Trại Sông Xanh (Út Tâm)',
+      avatar: forumProduceHarvestImg,
+      badge: 'Nhà Nông VietGAP',
+      location: 'Châu Thành, Bến Tre',
+      role: 'farmer'
+    },
+    createdAt: '20 phút trước',
+    content: 'Vườn vừa cắt lứa bưởi da xanh ruột hồng và cà chua bi hữu cơ trồng nhà màng, không thuốc trừ sâu hóa học. Nhận giao sỉ & lẻ trực tiếp cho bà con, cửa hàng thực phẩm sạch qua Zalo, WhatsApp, Telegram hoặc đặt trực tiếp ngay trên diễn đàn. Có xuất hóa đơn hợp tác xã.',
+    images: [forumProduceHarvestImg],
+    tags: ['NôngSảnSạch', 'VietGAP', 'MuaBánTrựcTiếp', 'BưởiDaXanh'],
+    likes: 47,
+    sharesCount: 14,
+    isLiked: false,
+    tradeDetails: {
+      tradeType: 'sell',
+      productName: 'Combo Bưởi Da Xanh & Cà Chua Bi Hữu Cơ',
+      priceVnd: 58000,
+      unit: 'kg',
+      quantityLabel: '120 kg sẵn kho',
+      certification: 'VietGAP Organic',
+      harvestDate: 'Thu hoạch hôm nay',
+      tradeStatus: 'open',
+      linkedMarketItemId: 'prod-1'
+    },
+    socialChannels: {
+      zalo: '0912333444',
+      facebook: 'nongtraisongxanh.bentre',
+      telegram: '@nongtraisongxanh',
+      whatsapp: '84912333444',
+      instagram: 'sunsetvalley.organic',
+      line: 'songxanh_farm',
+      tiktok: 'nongtraisongxanh.vn'
+    },
+    comments: [
+      {
+        id: 'c-trade-1',
+        author: 'Chị Lan (Cửa Hàng Xanh Q.3)',
+        avatar: '',
+        content: 'Mình vừa nhắn Zalo đặt 20kg cà chua bi và 15kg bưởi về bán sáng mai nhé anh Út Tâm!',
+        createdAt: '10 phút trước',
+        authorRole: 'gardener',
+        likes: 4
+      }
+    ]
+  },
+  {
+    id: 'post-trade-2',
+    ownerId: 'demo-expert-lamdong',
+    category: 'produce_trade',
+    title: 'Cung cấp cây giống Cà chua ghép gốc chịu nhiệt & tư vấn kỹ thuật nhà màng miễn phí',
+    author: {
+      name: 'ThS. Trần Thị Kim Oanh',
+      avatar: forumExpertWorkshopImg,
+      badge: 'Chuyên Gia Nông Học',
+      location: 'Đà Lạt, Lâm Đồng',
+      role: 'expert'
+    },
+    createdAt: '45 phút trước',
+    content: 'Trại thực nghiệm vừa xuất vườn 500 bầu cây cà chua bi ghép gốc cà tím kháng héo xanh vi khuẩn >90%. Phù hợp cả trang trại và sân thượng thành phố. Anh chị mua cây giống được tặng tài liệu chăm sóc và hỗ trợ chẩn đoán sâu bệnh qua Telegram, LINE và Facebook.',
+    images: [forumExpertWorkshopImg],
+    tags: ['CâyGiốngKhángBệnh', 'ChuyênGiaTưVấn', 'NhàMàng'],
+    likes: 63,
+    sharesCount: 21,
+    isLiked: true,
+    tradeDetails: {
+      tradeType: 'sell',
+      productName: 'Bầu Cây Giống Cà Chua Bi Ghép Gốc Kháng Bệnh',
+      priceVnd: 22000,
+      unit: 'bầu cây',
+      quantityLabel: '500 bầu khỏe rễ',
+      certification: 'Chuẩn Viện Giống',
+      harvestDate: 'Sẵn sàng xuất vườn',
+      tradeStatus: 'open'
+    },
+    socialChannels: {
+      facebook: 'expert.kimoanh.agri',
+      telegram: '@agriadvisor_oanh',
+      whatsapp: '84908456789',
+      line: 'agri_oanh_vn',
+      zalo: '0908456789',
+      tiktok: 'kysunongnghiep.oanh'
+    },
+    comments: []
+  },
+  {
+    id: 'post-trade-3',
+    ownerId: 'demo-buyer-hcm',
+    category: 'produce_trade',
+    title: '[Cần Thu Mua] Tìm nguồn rau cải hữu cơ & thảo mộc ổn định 80kg/tuần tại Đông Nam Bộ',
+    author: {
+      name: 'Bếp Xanh Organic Hub',
+      avatar: forumHydroponicGardenImg,
+      badge: 'Đầu Mối Thu Mua Sạch',
+      location: 'TP. Thủ Đức, TP.HCM',
+      role: 'gardener'
+    },
+    createdAt: '1 giờ trước',
+    content: 'Cửa hàng chúng tôi cần hợp tác lâu dài với các nhà vườn trồng cải kale, xà lách thủy canh, húng quế và cà chua bi chuẩn hữu cơ hoặc VietGAP. Thanh toán ngay khi nhận hàng hoặc qua Escrow. Nhà vườn có hàng xin liên hệ qua Zalo, WhatsApp hoặc gửi chào giá trực tiếp.',
+    images: [forumHydroponicGardenImg],
+    tags: ['ThuMuaNôngSản', 'HợpTácNhàVườn', 'RauHữuCơ'],
+    likes: 29,
+    sharesCount: 9,
+    isLiked: false,
+    tradeDetails: {
+      tradeType: 'buy',
+      productName: 'Rau Cải Kale, Xà Lách & Thảo Mộc Hữu Cơ',
+      priceVnd: 45000,
+      unit: 'kg',
+      quantityLabel: '80 kg / tuần (ổn định)',
+      certification: 'VietGAP / Không dư lượng',
+      harvestDate: 'Giao định kỳ T3 & T6',
+      tradeStatus: 'open'
+    },
+    socialChannels: {
+      zalo: '0938777666',
+      whatsapp: '84938777666',
+      telegram: '@bepxanh_sourcing',
+      facebook: 'bepxanhorganic.hub',
+      instagram: 'bepxanh.organic'
+    },
+    comments: []
+  },
+  {
     id: 'post-qa-1',
     category: 'qa',
     title: 'Cây cà chua bi bị xoăn lá đọt non và đốm vàng, nhờ bà con và chuyên gia bắt bệnh giúp?',
     author: {
       name: 'Nguyễn Văn Minh',
-      avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=150&q=80',
+      avatar: forumExpertWorkshopImg,
       badge: 'Nông Dân Phố',
-      location: 'Củ Chi, TP.HCM'
+      location: 'Củ Chi, TP.HCM',
+      role: 'gardener'
     },
     createdAt: '30 phút trước',
     content: 'Chào cả nhà, em mới trồng 15 gốc cà chua bi trong thùng xốp được 25 ngày. Mấy hôm nay đọt non cứ co quắp xoăn lại, mặt dưới lá thấy có vài con bọ li ti màu trắng và phấn bạc. Em đã ngưng tưới đạm nhưng lá vẫn chưa thẳng ra được. Có phải bị bọ phấn trắng truyền virus xoăn lá không ạ? Nhờ anh em và chuyên gia hướng dẫn cách xử lý hữu cơ an toàn với ạ!',
-    images: [
-      'https://images.unsplash.com/photo-1592841200221-a6898f307baa?auto=format&fit=crop&w=700&q=80',
-      'https://images.unsplash.com/photo-1582284540020-8acbe03f4924?auto=format&fit=crop&w=700&q=80'
-    ],
+    images: [forumExpertWorkshopImg],
     tags: ['HỏiĐápLàmVườn', 'CàChua', 'BọPhấnTrắng', 'XoănLá', 'HữuCơ'],
     likes: 18,
+    sharesCount: 5,
     isLiked: false,
     isSolved: false,
+    socialChannels: {
+      zalo: '0909123456',
+      facebook: 'minh.urban.garden'
+    },
     comments: [
       {
         id: 'c-qa-1',
         author: 'Kỹ sư Hai Lúa (Lê Văn Thuận)',
-        avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&q=80',
+        avatar: forumExpertWorkshopImg,
         content: 'Chính xác là bọ phấn trắng chích hút và có nguy cơ truyền virus Begomovirus gây khảm lá bạn nhé. Cách xử lý hữu cơ khẩn cấp:\n1. Phun xịt dầu Neem ép lạnh (5ml Neem + 2ml nước rửa chén + 1 lít nước ấm) vào lúc chiều mát, xịt đẫm 2 mặt lá.\n2. Cắm bẫy dính màu vàng xung quanh luống để bắt bọ trưởng thành.\n3. Ngắt bỏ các đọt xoăn biến dạng quá nặng mang đi tiêu hủy.',
         createdAt: '15 phút trước',
         isExpert: true,
         isHelpfulSolution: true,
+        authorRole: 'expert',
         likes: 12,
         isLiked: true
       }
@@ -210,19 +353,24 @@ export const INITIAL_POSTS: CommunityPost[] = [
     title: 'Tặng 40 phần hạt giống Cải Kale xoăn khủng & Cà chua bi Cherry ngọt lịm cho thành viên',
     author: {
       name: 'Vườn Xanh Cô Ba',
-      avatar: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=150&q=80',
+      avatar: forumSeedPacketsImg,
       badge: 'Người Gieo Hạt Xanh',
-      location: 'Đà Lạt, Lâm Đồng'
+      location: 'Đà Lạt, Lâm Đồng',
+      role: 'farmer'
     },
     createdAt: '1 giờ trước',
     content: 'Vụ vừa rồi mình thu hoạch hạt giống thuần giống hữu cơ F1 rất chuẩn, tỷ lệ nảy mầm thử nghiệm đạt 96%. Nay muốn san sẻ yêu thương cho các bạn thích trồng rau sạch tự cung tự cấp. Mỗi phần gồm 30 hạt Kale xoăn và 25 hạt cà chua cherry ngọt. Mọi người có thể nhận trực tiếp tại vườn hoặc mình gửi bưu điện COD phí ship 15k nhé!',
-    images: [
-      'https://images.unsplash.com/photo-1524179091875-bf99a9a6af57?auto=format&fit=crop&w=700&q=80',
-      'https://images.unsplash.com/photo-1592841200221-a6898f307baa?auto=format&fit=crop&w=700&q=80'
-    ],
+    images: [forumSeedPacketsImg],
     tags: ['TraoĐổiHạtGiống', 'CảiKale', 'CàChuaCherry', 'HạtMiễnPhí', 'GieoMầm'],
     likes: 56,
+    sharesCount: 19,
     isLiked: true,
+    socialChannels: {
+      zalo: '0912888345',
+      facebook: 'vuonxanhcoba.dalat',
+      instagram: 'vuonxanh.coba',
+      tiktok: 'vuonxanhcoba'
+    },
     seedDetails: {
       seedName: 'Cải Kale Xoăn Khủng & Cà Chua Cherry F1',
       quantity: '40 Phần hạt giống',
@@ -236,9 +384,10 @@ export const INITIAL_POSTS: CommunityPost[] = [
       {
         id: 'c-seed-1',
         author: 'Trần Hoài Nam',
-        avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=150&q=80',
+        avatar: '',
         content: 'Tuyệt vời quá cô Ba ơi! Em vừa đăng ký 1 phần ship về Bình Dương nhé ạ!',
         createdAt: '30 phút trước',
+        authorRole: 'gardener',
         likes: 4
       }
     ]
@@ -249,34 +398,42 @@ export const INITIAL_POSTS: CommunityPost[] = [
     title: 'Kinh nghiệm chống rụng trái non sầu riêng Ri6 sau mưa đêm kéo dài',
     author: {
       name: 'Kỹ sư Hai Lúa (Lê Văn Thuận)',
-      avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&q=80',
+      avatar: forumExpertWorkshopImg,
       badge: 'Chuyên gia Cây Ăn Trái',
-      location: 'Cái Bè, Tiền Giang'
+      location: 'Cái Bè, Tiền Giang',
+      role: 'expert'
     },
     createdAt: '2 giờ trước',
     content: 'Kinh nghiệm chống rụng trái non sầu riêng Ri6 sau mưa đêm kéo dài: Bà con chú ý kiểm tra ngay cổ rễ và tầng mặt đất. Nếu đất bí chặt, hãy xới nhẹ quanh tán để thoát khí CO2, phun ngừa nấm Phytophthora bằng Ridomil Gold hoặc thuốc sinh học Trichoderma. Tuyệt đối không bón đạm cao lúc này!',
-    images: [
-      'https://images.unsplash.com/photo-1546548970-71785318a17b?auto=format&fit=crop&w=700&q=80'
-    ],
+    images: [forumProduceHarvestImg],
     tags: ['KinhNghiệmCanhTác', 'SầuRiêng', 'TrịNấmBệnh', 'HữuCơ'],
     likes: 42,
+    sharesCount: 16,
     isLiked: false,
+    socialChannels: {
+      facebook: 'kysuhailua.agri',
+      zalo: '0913789012',
+      telegram: '@kysuhailua_ips',
+      tiktok: 'kysuhailua.tips'
+    },
     comments: [
       {
         id: 'c-1',
         author: 'Nguyễn Văn Tâm',
-        avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=150&q=80',
+        avatar: '',
         content: 'Cảm ơn kỹ sư Thuận, vườn nhà em ở Cai Lậy mấy hôm nay rụng lai rai may có bài này!',
         createdAt: '1 giờ trước',
+        authorRole: 'farmer',
         likes: 3
       },
       {
         id: 'c-2',
         author: 'Kỹ sư Hai Lúa',
-        avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&q=80',
+        avatar: forumExpertWorkshopImg,
         content: 'Bạn Tâm nhớ bổ sung thêm Bo và Canxi hữu cơ để cuống trái dai chắc nhé.',
         createdAt: '45 phút trước',
         isExpert: true,
+        authorRole: 'expert',
         likes: 6
       }
     ]
@@ -287,27 +444,32 @@ export const INITIAL_POSTS: CommunityPost[] = [
     title: 'Khoe góc ban công 4m² xanh mướt rau củ sau 2 tháng tự ủ rác nhà bếp IMO',
     author: {
       name: 'Thu Hương Farm',
-      avatar: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=150&q=80',
+      avatar: forumHydroponicGardenImg,
       badge: 'Làm Vườn Ban Công',
-      location: 'Quận 7, TP.HCM'
+      location: 'Quận 7, TP.HCM',
+      role: 'gardener'
     },
     createdAt: '4 giờ trước',
     content: 'Tự hào khoe với cả nhà góc sân nhỏ 4m² của mình! Từ khi áp dụng men vi sinh IMO tự làm từ sữa chua và men rượu để ủ rác nhà bếp (vỏ chuối, bã cà phê, rau thừa), đất tơi xốp đen nhánh, giun đất bò đầy chậu. Dưa leo baby, ớt xiêm rừng và cải cầu vồng lớn như thổi, ăn không kịp luôn!',
-    images: [
-      'https://images.unsplash.com/photo-1585320806297-9794b3e4eeae?auto=format&fit=crop&w=700&q=80',
-      'https://images.unsplash.com/photo-1592841200221-a6898f307baa?auto=format&fit=crop&w=700&q=80',
-      'https://images.unsplash.com/photo-1416879595882-3373a0480b5b?auto=format&fit=crop&w=700&q=80'
-    ],
+    images: [forumHydroponicGardenImg, forumSeedPacketsImg],
     tags: ['KhoeVườnXanh', 'NôngNghiệpĐôThị', 'ỦRácNhàBếp', 'RauSạchBanCông'],
     likes: 89,
+    sharesCount: 27,
     isLiked: true,
+    socialChannels: {
+      instagram: 'thuhuong.urbanfarm',
+      tiktok: 'thuhuong.garden',
+      facebook: 'thuhuongfarm.q7',
+      line: 'thuhuong_imo'
+    },
     comments: [
       {
         id: 'c-3',
         author: 'Bảo Trâm',
-        avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=150&q=80',
+        avatar: '',
         content: 'Quá khéo tay luôn chị ơi! Nhìn giàn dưa leo thích mắt quá, bữa nào cho em xin ít men giống IMO nha!',
         createdAt: '3 giờ trước',
+        authorRole: 'gardener',
         likes: 5
       }
     ]
@@ -318,28 +480,29 @@ export const INITIAL_POSTS: CommunityPost[] = [
     title: 'Lan Hồ Điệp bị thối nhũn lá đốm nước lan nhanh, đã cứu sống thành công!',
     author: {
       name: 'Lê Hoàng Phong',
-      avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&q=80',
+      avatar: '',
       badge: 'Người Yêu Phong Lan',
-      location: 'Thủ Đức, TP.HCM'
+      location: 'Thủ Đức, TP.HCM',
+      role: 'gardener'
     },
     createdAt: '1 ngày trước',
     content: 'Cập nhật tình hình chậu lan hồ điệp tuần trước em đăng hỏi. Sau khi làm theo hướng dẫn: dùng dao lam hơ cồn gọt sạch vết nhũn, bôi vôi cày hoặc bột quế sát trùng rồi treo nơi thoáng gió cách ly 4 ngày, cây đã lành sẹo khô ráo và chuẩn bị nhú rễ mới. Xin chia sẻ để bác nào gặp tình trạng tương tự đừng vội vứt cây nhé!',
-    images: [
-      'https://images.unsplash.com/photo-1528183429752-a97d0bf99b5a?auto=format&fit=crop&w=700&q=80'
-    ],
+    images: [forumHydroponicGardenImg],
     tags: ['HỏiĐápLàmVườn', 'PhongLan', 'ThốiNhũn', 'ĐãGiảiQuyết'],
     likes: 64,
+    sharesCount: 11,
     isLiked: true,
     isSolved: true,
     comments: [
       {
         id: 'c-qa-solved-1',
         author: 'Bác Sĩ Cây Trồng AI',
-        avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&q=80',
+        avatar: '',
         content: 'Chúc mừng bạn Phong! Bột quế có tính kháng khuẩn tự nhiên rất mạnh và lành tính với mô lan. Hãy nhớ tưới vào gốc lúc sáng sớm, tránh để nước đọng qua đêm ở ngọn nhé!',
         createdAt: '1 ngày trước',
         isExpert: true,
         isHelpfulSolution: true,
+        authorRole: 'ai',
         likes: 19
       }
     ]
@@ -835,9 +998,9 @@ export const INITIAL_ORDERS: MarketOrder[] = [
         selectedPrice: 85000
       }
     ],
-    buyerName: 'David Khang',
-    buyerPhone: '0988.888.386',
-    buyerAddress: 'Đường Song Hành, Huyện Hóc Môn, TP. Hồ Chí Minh',
+    buyerName: 'Khách Hàng Demo',
+    buyerPhone: '0900.000.000',
+    buyerAddress: 'Khu Vực Canh Tác Mẫu, TP. HCM',
     shippingCarrier: 'ghtk',
     shippingFee: 25000,
     paymentMethod: 'vietqr',
@@ -862,9 +1025,9 @@ export const INITIAL_ORDERS: MarketOrder[] = [
         selectedPrice: 145000
       }
     ],
-    buyerName: 'David Khang',
-    buyerPhone: '0988.888.386',
-    buyerAddress: 'Đường Song Hành, Huyện Hóc Môn, TP. Hồ Chí Minh',
+    buyerName: 'Khách Hàng Demo',
+    buyerPhone: '0900.000.000',
+    buyerAddress: 'Khu Vực Canh Tác Mẫu, TP. HCM',
     shippingCarrier: 'express',
     shippingFee: 35000,
     paymentMethod: 'cod',

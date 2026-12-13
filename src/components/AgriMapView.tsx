@@ -106,7 +106,7 @@ class GoogleMapsErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorB
 }
 
 export const AgriMapView: React.FC = () => {
-  const { farmLocation, setFarmLocation, isOffline, cacheMetadata, syncCache, refreshLiveWeather } = useApp();
+  const { farmLocation, setFarmLocation, isOffline, cacheMetadata, syncCache, refreshLiveWeather, t, language } = useApp();
   const [selectedType, setSelectedType] = useState<string>('all');
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [showEditLocationModal, setShowEditLocationModal] = useState<boolean>(false);
@@ -137,7 +137,7 @@ export const AgriMapView: React.FC = () => {
   const [heatmapPoints, setHeatmapPoints] = useState<RegionalClimatePoint[]>(() => {
     return loadCachedRegionalHeatmap() || buildFallbackRegionalHeatmap(farmLocation.lat, farmLocation.lng);
   });
-  const [heatmapSource, setHeatmapSource] = useState<string>('Dữ liệu vùng đã lưu bộ nhớ đệm');
+  const [heatmapSource, setHeatmapSource] = useState<string>(() => t('mapHeatmapCachedInit'));
   const [isHeatmapLoading, setIsHeatmapLoading] = useState<boolean>(false);
   const [selectedRegion, setSelectedRegion] = useState<RegionalClimatePoint | null>(() => {
     const initial = loadCachedRegionalHeatmap() || buildFallbackRegionalHeatmap(farmLocation.lat, farmLocation.lng);
@@ -150,7 +150,7 @@ export const AgriMapView: React.FC = () => {
     if (isOffline) {
       const cached = loadCachedRegionalHeatmap() || buildFallbackRegionalHeatmap(farmLocation.lat, farmLocation.lng);
       setHeatmapPoints(cached);
-      setHeatmapSource('Dữ liệu khí hậu vùng ngoại tuyến (Cache)');
+      setHeatmapSource(t('mapHeatmapOfflineSrc'));
       setSelectedRegion(prev => cached.find(p => p.id === prev?.id) || cached[0] || null);
       return;
     }
@@ -173,12 +173,12 @@ export const AgriMapView: React.FC = () => {
     } catch {
       const fallback = loadCachedRegionalHeatmap() || buildFallbackRegionalHeatmap(farmLocation.lat, farmLocation.lng);
       setHeatmapPoints(fallback);
-      setHeatmapSource('Dữ liệu khí hậu vùng dự phòng (Cache)');
+      setHeatmapSource(t('mapHeatmapFallbackSrc'));
       setSelectedRegion(prev => fallback.find(p => p.id === prev?.id) || fallback[0] || null);
     } finally {
       setIsHeatmapLoading(false);
     }
-  }, [farmLocation.lat, farmLocation.lng, isOffline]);
+  }, [farmLocation.lat, farmLocation.lng, isOffline, t]);
 
   useEffect(() => {
     fetchRegionalHeatmap();
@@ -188,10 +188,10 @@ export const AgriMapView: React.FC = () => {
     setIsSyncingRegionWeather(true);
     try {
       await refreshLiveWeather({ lat: region.lat, lng: region.lng, city: region.regionName });
-      setRegionSyncNotice(`Đã đồng bộ thời tiết & cảnh báo cho ${region.regionName} vào hệ thống vườn.`);
+      setRegionSyncNotice(t('mapRegionSyncOk', { region: region.regionName }));
       setTimeout(() => setRegionSyncNotice(null), 4000);
     } catch {
-      setRegionSyncNotice('Không thể đồng bộ thời tiết trực tuyến ngay lúc này.');
+      setRegionSyncNotice(t('mapRegionSyncFail'));
       setTimeout(() => setRegionSyncNotice(null), 4000);
     } finally {
       setIsSyncingRegionWeather(false);
@@ -260,12 +260,12 @@ export const AgriMapView: React.FC = () => {
   React.useEffect(() => {
     const handleAuthFailed = () => {
       setFallbackReason('invalid_key');
-      setAuthError('Khóa Google Maps API không hợp lệ hoặc chưa kích hoạt Maps JavaScript API. Hệ thống đã chuyển sang Bản Đồ Tĩnh Đã Lưu Cache kèm các điểm trạm địa phương.');
+      setAuthError(t('mapAuthFailedMsg'));
       setMapMode('offline');
     };
     const handleQuotaExceeded = () => {
       setFallbackReason('quota_exceeded');
-      setAuthError('Đã vượt hạn mức (Quota) Google Maps Platform. Hệ thống đã tự động chuyển sang Bản Đồ Tĩnh Đã Lưu Cache với đầy đủ tọa độ trạm địa phương.');
+      setAuthError(t('mapQuotaExceededMsg'));
       setMapMode('offline');
     };
     window.addEventListener('gmp-auth-failed', handleAuthFailed);
@@ -274,7 +274,7 @@ export const AgriMapView: React.FC = () => {
       window.removeEventListener('gmp-auth-failed', handleAuthFailed);
       window.removeEventListener('gmp-quota-exceeded', handleQuotaExceeded);
     };
-  }, []);
+  }, [t]);
 
   const [bookmarkedStationIds, setBookmarkedStationIds] = useState<string[]>(() => {
     try {
@@ -375,7 +375,7 @@ export const AgriMapView: React.FC = () => {
 
     if (!isValidGoogleMapsKey(trimmed)) {
       setFallbackReason('invalid_key');
-      setAuthError('Khóa API không đúng định dạng Google Maps Platform (phải bắt đầu bằng "AIza..." và dài ít nhất 35 ký tự). Đang hiển thị Bản Đồ Tĩnh Đã Lưu Cache.');
+      setAuthError(t('mapKeyFormatErr'));
       setMapMode('offline');
       return;
     }
@@ -405,13 +405,13 @@ export const AgriMapView: React.FC = () => {
   const getStationBadge = (type: string) => {
     switch (type) {
       case 'organic_station':
-        return { label: 'Trạm Canh Tác Hữu Cơ', color: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300' };
+        return { label: t('mapBadgeOrganic'), color: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300' };
       case 'supply':
-        return { label: 'Vật Tư Nông Nghiệp', color: 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300' };
+        return { label: t('mapBadgeSupply'), color: 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300' };
       case 'nursery':
-        return { label: 'Vườn Ươm Cây Giống', color: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300' };
+        return { label: t('mapBadgeNursery'), color: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300' };
       default:
-        return { label: 'Hợp Tác Xã', color: 'bg-zinc-100 text-zinc-800' };
+        return { label: t('mapBadgeCoop'), color: 'bg-zinc-100 text-zinc-800' };
     }
   };
 
@@ -463,14 +463,14 @@ export const AgriMapView: React.FC = () => {
 
     const reasonTitle =
       fallbackReason === 'quota_exceeded'
-        ? 'Đã vượt hạn mức Google Maps API — Đang dùng Bản đồ tĩnh đã cache'
+        ? t('mapFallbackQuota')
         : fallbackReason === 'invalid_key'
-        ? 'API Key Google Maps không hợp lệ — Đang dùng Bản đồ tĩnh đã cache'
+        ? t('mapFallbackInvalid')
         : fallbackReason === 'runtime_error'
-        ? 'Không thể tải Google Maps SDK — Đang dùng Bản đồ tĩnh đã cache'
+        ? t('mapFallbackRuntime')
         : isOffline
-        ? 'Chế độ ngoại tuyến — Đang dùng Bản đồ tĩnh đã cache'
-        : 'Bản đồ tĩnh đã lưu bộ nhớ đệm (Offline Ready)';
+        ? t('mapFallbackOffline')
+        : t('mapFallbackReady');
 
     return (
       <div className="relative w-full h-full overflow-hidden bg-emerald-50 dark:bg-slate-900 select-none">
@@ -478,7 +478,7 @@ export const AgriMapView: React.FC = () => {
         {!staticMapImageFailed ? (
           <img
             src={cachedMapSrc}
-            alt="Bản đồ nông nghiệp tĩnh lưu bộ nhớ đệm"
+            alt={t('mapStaticAlt')}
             onError={() => setStaticMapImageFailed(true)}
             className="absolute inset-0 w-full h-full object-cover"
           />
@@ -530,16 +530,16 @@ export const AgriMapView: React.FC = () => {
 
           <div className="hidden sm:flex items-center gap-2.5 px-2.5 py-1 rounded-xl bg-black/65 text-white text-[10px] font-semibold backdrop-blur-md">
             <span className="flex items-center gap-1">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 border border-white inline-block" /> Vườn bạn
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 border border-white inline-block" /> {t('mapLegendYourFarm')}
             </span>
             <span className="flex items-center gap-1">
-              <span className="w-2.5 h-2.5 rounded-full bg-blue-600 border border-white inline-block" /> Vật tư
+              <span className="w-2.5 h-2.5 rounded-full bg-blue-600 border border-white inline-block" /> {t('mapLegendSupply')}
             </span>
             <span className="flex items-center gap-1">
-              <span className="w-2.5 h-2.5 rounded-full bg-teal-600 border border-white inline-block" /> Trạm hữu cơ
+              <span className="w-2.5 h-2.5 rounded-full bg-teal-600 border border-white inline-block" /> {t('mapLegendOrganic')}
             </span>
             <span className="flex items-center gap-1">
-              <span className="w-2.5 h-2.5 rounded-full bg-amber-500 border border-white inline-block" /> Vườn ươm
+              <span className="w-2.5 h-2.5 rounded-full bg-amber-500 border border-white inline-block" /> {t('mapLegendNursery')}
             </span>
           </div>
         </div>
@@ -555,7 +555,7 @@ export const AgriMapView: React.FC = () => {
           title={farmLocation.name}
         >
           <div className="px-2 py-0.5 rounded-md bg-emerald-600 text-white font-extrabold text-[10px] shadow-md mb-1 whitespace-nowrap border border-white/50">
-            Vườn: {farmLocation.name.split('-')[0].trim()}
+            {t('mapFarmPinPrefix')} {farmLocation.name.split('-')[0].trim()}
           </div>
           <div className="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow-lg border-2 border-white ring-4 ring-emerald-500/35">
             <Sprout className="w-4 h-4" />
@@ -627,7 +627,7 @@ export const AgriMapView: React.FC = () => {
               </div>
             ) : (
               <span className="text-[11px] text-zinc-200">
-                Chạm vào một điểm trạm trên bản đồ tĩnh để xem chi tiết & chỉ đường.
+                {t('mapSelectStationHint')}
               </span>
             )}
           </div>
@@ -638,7 +638,7 @@ export const AgriMapView: React.FC = () => {
               onClick={() => setShowKeyInput(true)}
               className="px-2.5 py-1.5 bg-white/15 hover:bg-white/25 text-white font-bold rounded-xl text-[11px] cursor-pointer"
             >
-              Cập nhật API Key
+              {t('mapUpdateApiKeyBtn')}
             </button>
             {selectedStation && (
               <button
@@ -647,7 +647,7 @@ export const AgriMapView: React.FC = () => {
                 className="px-3 py-1.5 bg-emerald-500 hover:bg-emerald-600 text-white font-bold rounded-xl text-[11px] flex items-center gap-1 cursor-pointer"
               >
                 <Route className="w-3.5 h-3.5" />
-                <span>Xem Lộ Trình</span>
+                <span>{t('mapViewRouteBtn')}</span>
               </button>
             )}
           </div>
@@ -668,15 +668,15 @@ export const AgriMapView: React.FC = () => {
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="font-extrabold text-sm sm:text-base tracking-tight">
-                  Google Maps Platform • Bản Đồ Nông Nghiệp Thông Minh
+                  {t('mapBannerTitle')}
                 </span>
                 <span className="px-2 py-0.5 rounded-full bg-emerald-500/30 text-emerald-300 text-[10px] font-bold border border-emerald-500/40 flex items-center gap-1">
                   <CheckCircle2 className="w-3 h-3" />
-                  <span>{isGoogleKeyReady ? 'Google Maps SDK Kích Hoạt' : 'Sẵn Sàng Ngoại Tuyến'}</span>
+                  <span>{isGoogleKeyReady ? t('mapStatusSdkActive') : t('mapStatusOfflineReady')}</span>
                 </span>
               </div>
               <p className="text-xs text-zinc-300">
-                Tích hợp Google Maps Platform (@vis.gl/react-google-maps) kết hợp cơ chế bộ nhớ đệm ngoại tuyến ({cachedStations.length} trạm vật tư & trạm hữu cơ).
+                {t('mapBannerDesc', { count: cachedStations.length })}
               </p>
             </div>
           </div>
@@ -685,10 +685,10 @@ export const AgriMapView: React.FC = () => {
             <button
               onClick={() => setShowKeyInput(!showKeyInput)}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold border border-white/20 transition-all cursor-pointer"
-              title="Cấu hình Google Maps API Key"
+              title={t('mapKeyBtnTitle')}
             >
               <Key className="w-3.5 h-3.5 text-amber-300" />
-              <span>{customKey ? 'Đổi Maps API Key' : 'Nhập API Key'}</span>
+              <span>{customKey ? t('mapChangeKey') : t('mapEnterKey')}</span>
             </button>
 
             <button
@@ -696,7 +696,7 @@ export const AgriMapView: React.FC = () => {
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold border border-white/20 transition-all cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5" />
-              <span>Đồng Bộ Cache</span>
+              <span>{t('mapSyncCache')}</span>
             </button>
           </div>
         </div>
@@ -712,7 +712,7 @@ export const AgriMapView: React.FC = () => {
               onClick={handleClearKey}
               className="px-3 py-1 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 font-bold text-xs shrink-0 cursor-pointer"
             >
-              Xóa Key & Dùng Ngoại Tuyến
+              {t('mapClearKeyOffline')}
             </button>
           </div>
         )}
@@ -722,7 +722,7 @@ export const AgriMapView: React.FC = () => {
           <div className="p-3 bg-black/40 rounded-2xl border border-white/15 space-y-2 text-xs">
             <div className="flex items-center justify-between">
               <span className="font-bold text-emerald-200">
-                Nhập Google Maps Platform API Key (Tùy chọn):
+                {t('mapKeyDrawerTitle')}
               </span>
               <button onClick={() => setShowKeyInput(false)} className="text-zinc-400 hover:text-white">
                 <X className="w-4 h-4" />
@@ -740,19 +740,19 @@ export const AgriMapView: React.FC = () => {
                 onClick={() => handleSaveCustomKey(customKey.trim())}
                 className="px-3.5 py-1.5 bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl font-bold text-xs"
               >
-                Lưu Key
+                {t('mapSaveKey')}
               </button>
               {customKey && (
                 <button
                   onClick={handleClearKey}
                   className="px-3 py-1.5 bg-rose-600/80 hover:bg-rose-600 text-white rounded-xl font-bold text-xs"
                 >
-                  Xóa
+                  {t('mpClearTarget')}
                 </button>
               )}
             </div>
             <p className="text-[11px] text-zinc-400">
-              * Khi chưa có API key hoặc ở vùng mất sóng mạng, ứng dụng tự động hiển thị bản đồ vector 2.5D ngoại tuyến với chỉ đường và khoảng cách GPS đầy đủ.
+              {t('mapKeyHint')}
             </p>
           </div>
         )}
@@ -760,22 +760,22 @@ export const AgriMapView: React.FC = () => {
         {/* Quick Stats Bar */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-white/10 text-xs text-zinc-300">
           <div>
-            <span className="text-[11px] text-zinc-400 block">Trạm cung ứng trong cache:</span>
-            <span className="font-bold text-teal-300">{cachedStations.length} Điểm vật tư</span>
+            <span className="text-[11px] text-zinc-400 block">{t('mapStatStationsLabel')}</span>
+            <span className="font-bold text-teal-300">{t('mapStatStationsVal', { count: cachedStations.length })}</span>
           </div>
           <div>
-            <span className="text-[11px] text-zinc-400 block">Chế độ hiển thị:</span>
+            <span className="text-[11px] text-zinc-400 block">{t('mapStatModeLabel')}</span>
             <span className="font-bold text-emerald-300">
-              {isGoogleKeyReady && mapMode === 'google' ? 'Google Maps Trực Tuyến' : 'Bản Đồ Ngoại Tuyến'}
+              {isGoogleKeyReady && mapMode === 'google' ? t('mapModeOnline') : t('mapModeOffline')}
             </span>
           </div>
           <div>
-            <span className="text-[11px] text-zinc-400 block">Khoảng cách tới trạm gần nhất:</span>
+            <span className="text-[11px] text-zinc-400 block">{t('mapStatNearestLabel')}</span>
             <span className="font-bold text-amber-300">~{filteredStations[0]?.distanceKm || 2.4} km</span>
           </div>
           <div>
-            <span className="text-[11px] text-zinc-400 block">Địa điểm ưu tiên:</span>
-            <span className="font-bold text-teal-300">{bookmarkedStationIds.length} Điểm đã ghim</span>
+            <span className="text-[11px] text-zinc-400 block">{t('mapStatBookmarkedLabel')}</span>
+            <span className="font-bold text-teal-300">{t('mapStatBookmarkedVal', { count: bookmarkedStationIds.length })}</span>
           </div>
         </div>
       </div>
@@ -785,10 +785,10 @@ export const AgriMapView: React.FC = () => {
         <div>
           <h2 className="text-xl sm:text-2xl font-extrabold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
             <Compass className="w-7 h-7 text-emerald-600" />
-            <span>Bản Đồ Nông Nghiệp, Vật Tư & Trạm Hữu Cơ</span>
+            <span>{t('mapHeaderTitle')}</span>
           </h2>
           <p className="text-xs sm:text-sm text-zinc-500">
-            Định vị cửa hàng phân bón, thuốc BVTV sinh học, vườn ươm và trạm vi sinh IMO gần nhất
+            {t('mapHeaderDesc')}
           </p>
         </div>
 
@@ -799,7 +799,7 @@ export const AgriMapView: React.FC = () => {
           </div>
           <div>
             <div className="text-[10px] uppercase font-bold text-emerald-800 dark:text-emerald-300">
-              Khu Vực Canh Tác Của Bạn
+              {t('mapYourFarmArea')}
             </div>
             <div className="text-xs font-extrabold text-zinc-900 dark:text-zinc-100 truncate max-w-[200px]">
               {farmLocation.name}
@@ -808,7 +808,7 @@ export const AgriMapView: React.FC = () => {
           <button
             onClick={() => setShowEditLocationModal(true)}
             className="p-1 text-emerald-700 hover:text-emerald-900 dark:text-emerald-300 cursor-pointer ml-1"
-            title="Đổi địa chỉ khu vực canh tác"
+            title={t('mapEditFarmTitle')}
           >
             <Edit3 className="w-4 h-4" />
           </button>
@@ -826,8 +826,8 @@ export const AgriMapView: React.FC = () => {
                 <Layers className="w-3.5 h-3.5 text-emerald-400" />
                 <span>
                   {isGoogleKeyReady && mapMode === 'google'
-                    ? 'Google Maps Vệ Tinh & Giao Thông'
-                    : 'Bản Đồ Tĩnh Đã Lưu Cache & Điểm Trạm Địa Phương'}
+                    ? t('mapModeLabelOnline')
+                    : t('mapModeLabelOffline')}
                 </span>
               </div>
 
@@ -847,7 +847,7 @@ export const AgriMapView: React.FC = () => {
                       mapMode === 'offline' ? 'bg-emerald-600 text-white' : 'text-zinc-400 hover:text-white'
                     }`}
                   >
-                    Bản Đồ Tĩnh Cache
+                    {t('mapSwitchOffline')}
                   </button>
                 </div>
               )}
@@ -860,11 +860,11 @@ export const AgriMapView: React.FC = () => {
                   fallback={renderStaticCachedMapFallback()}
                   onError={() => {
                     setFallbackReason('runtime_error');
-                    setAuthError('Không thể khởi tạo Google Maps Platform. Hệ thống đã chuyển sang Bản Đồ Tĩnh Đã Lưu Cache.');
+                    setAuthError(t('mapFallbackRuntime'));
                     setMapMode('offline');
                   }}
                 >
-                  <APIProvider apiKey={customKey} language="vi" region="VN">
+                  <APIProvider apiKey={customKey} language={language} region="VN">
                     <GoogleMap
                       style={{ width: '100%', height: '100%' }}
                       defaultCenter={{ lat: farmLocation.lat, lng: farmLocation.lng }}
@@ -935,13 +935,13 @@ export const AgriMapView: React.FC = () => {
                             <h4 className="font-extrabold text-xs">{selectedStation.name}</h4>
                             <p className="text-[11px] text-zinc-600">{selectedStation.address}</p>
                             <div className="text-[11px] font-bold text-emerald-700">
-                              Khoảng cách: ~{selectedStation.distanceKm} km
+                              {t('mapDistancePrefix', { km: selectedStation.distanceKm })}
                             </div>
                             <a
                               href={`tel:${selectedStation.phone}`}
                               className="block text-center mt-1 py-1 px-2 bg-emerald-600 text-white rounded-lg text-[10px] font-bold"
                             >
-                              Gọi {selectedStation.phone}
+                              {t('svcCallShort')} {selectedStation.phone}
                             </a>
                           </div>
                         </InfoWindow>
@@ -958,6 +958,30 @@ export const AgriMapView: React.FC = () => {
           {/* Interactive Heat-Map Control & Legend Bar */}
           {(() => {
             const legend = getHeatmapLegendMeta(heatmapMetric);
+            const legendTitle =
+              heatmapMetric === 'humidity'
+                ? t('mapLegendHumTitle')
+                : heatmapMetric === 'temperature'
+                ? t('mapLegendTempTitle')
+                : t('mapLegendPlantTitle');
+            const legendMin =
+              heatmapMetric === 'humidity'
+                ? t('mapLegendHumMin')
+                : heatmapMetric === 'temperature'
+                ? t('mapLegendTempMin')
+                : t('mapLegendPlantMin');
+            const legendMid =
+              heatmapMetric === 'humidity'
+                ? t('mapLegendHumMid')
+                : heatmapMetric === 'temperature'
+                ? t('mapLegendTempMid')
+                : t('mapLegendPlantMid');
+            const legendMax =
+              heatmapMetric === 'humidity'
+                ? t('mapLegendHumMax')
+                : heatmapMetric === 'temperature'
+                ? t('mapLegendTempMax')
+                : t('mapLegendPlantMax');
             return (
               <div className="bg-white dark:bg-zinc-900 rounded-3xl p-4 sm:p-5 border border-zinc-200 dark:border-zinc-800 shadow-xs space-y-3.5">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
@@ -972,7 +996,7 @@ export const AgriMapView: React.FC = () => {
                       }`}
                     >
                       <Flame className="w-3.5 h-3.5" />
-                      <span>{showHeatmap ? 'Lớp Nhiệt & Độ Ẩm: BẬT' : 'Lớp Nhiệt & Độ Ẩm: TẮT'}</span>
+                      <span>{showHeatmap ? t('mapHeatmapOn') : t('mapHeatmapOff')}</span>
                     </button>
 
                     <button
@@ -980,10 +1004,10 @@ export const AgriMapView: React.FC = () => {
                       onClick={fetchRegionalHeatmap}
                       disabled={isHeatmapLoading}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-200 text-xs font-bold cursor-pointer disabled:opacity-50"
-                      title="Làm mới dữ liệu khí hậu vùng"
+                      title={t('mapUpdateRegionTitle')}
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${isHeatmapLoading ? 'animate-spin' : ''}`} />
-                      <span>Cập nhật vùng</span>
+                      <span>{t('mapUpdateRegion')}</span>
                     </button>
                   </div>
 
@@ -1002,7 +1026,7 @@ export const AgriMapView: React.FC = () => {
                       }`}
                     >
                       <Droplets className="w-3.5 h-3.5" />
-                      <span>Độ ẩm (%)</span>
+                      <span>{t('mapMetricHumidity')}</span>
                     </button>
                     <button
                       type="button"
@@ -1017,7 +1041,7 @@ export const AgriMapView: React.FC = () => {
                       }`}
                     >
                       <Thermometer className="w-3.5 h-3.5" />
-                      <span>Nhiệt độ (°C)</span>
+                      <span>{t('mapMetricTemp')}</span>
                     </button>
                     <button
                       type="button"
@@ -1032,7 +1056,7 @@ export const AgriMapView: React.FC = () => {
                       }`}
                     >
                       <Sprout className="w-3.5 h-3.5" />
-                      <span>Chỉ số gieo trồng</span>
+                      <span>{t('mapMetricPlanting')}</span>
                     </button>
                   </div>
                 </div>
@@ -1042,14 +1066,14 @@ export const AgriMapView: React.FC = () => {
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="text-[11px] font-bold text-zinc-500 dark:text-zinc-400 flex items-center gap-1 mr-1">
                       <CalendarDays className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>Khung thời gian:</span>
+                      <span>{t('mapHorizonLabel')}</span>
                     </span>
                     {(
                       [
-                        { id: 'now', label: 'Hiện tại' },
-                        { id: '24h', label: '+24 giờ' },
-                        { id: '3d', label: 'Xu hướng 3 ngày' },
-                        { id: '7d', label: 'Xu hướng 7 ngày' },
+                        { id: 'now', label: t('mapHorizonNow') },
+                        { id: '24h', label: t('mapHorizon24h') },
+                        { id: '3d', label: t('mapHorizon3d') },
+                        { id: '7d', label: t('mapHorizon7d') },
                       ] as const
                     ).map(item => (
                       <button
@@ -1069,7 +1093,7 @@ export const AgriMapView: React.FC = () => {
 
                   <label className="flex items-center gap-2 text-[11px] font-bold text-zinc-600 dark:text-zinc-300">
                     <SlidersHorizontal className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                    <span>Độ phủ:</span>
+                    <span>{t('mapOpacityLabel')}</span>
                     <input
                       type="range"
                       min={0.25}
@@ -1086,9 +1110,9 @@ export const AgriMapView: React.FC = () => {
                 {/* Thermal Gradient Legend Bar */}
                 <div className="space-y-1.5 pt-1">
                   <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-bold text-zinc-700 dark:text-zinc-200">{legend.title}</span>
+                    <span className="font-bold text-zinc-700 dark:text-zinc-200">{legendTitle}</span>
                     <span className="text-zinc-500 dark:text-zinc-400 truncate max-w-[260px]">
-                      Nguồn: {heatmapSource}
+                      {t('mapSourcePrefix')} {heatmapSource}
                     </span>
                   </div>
                   <div
@@ -1096,9 +1120,9 @@ export const AgriMapView: React.FC = () => {
                     style={{ background: legend.gradientCss }}
                   />
                   <div className="flex items-center justify-between text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">
-                    <span>{legend.minLabel}</span>
-                    <span>{legend.midLabel}</span>
-                    <span>{legend.maxLabel}</span>
+                    <span>{legendMin}</span>
+                    <span>{legendMid}</span>
+                    <span>{legendMax}</span>
                   </div>
                 </div>
               </div>
@@ -1114,16 +1138,16 @@ export const AgriMapView: React.FC = () => {
             const riskMeta =
               selectedRegion.fungalRisk === 'high'
                 ? {
-                    label: 'Nguy cơ nấm bệnh CAO',
+                    label: t('mapRiskHigh'),
                     cls: 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 border-rose-200 dark:border-rose-800',
                   }
                 : selectedRegion.fungalRisk === 'medium'
                 ? {
-                    label: 'Nguy cơ nấm bệnh TRUNG BÌNH',
+                    label: t('mapRiskMedium'),
                     cls: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border-amber-200 dark:border-amber-800',
                   }
                 : {
-                    label: 'Nguy cơ nấm bệnh THẤP',
+                    label: t('mapRiskLow'),
                     cls: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800',
                   };
 
@@ -1166,12 +1190,12 @@ export const AgriMapView: React.FC = () => {
                         {riskMeta.label}
                       </span>
                       <span className="text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">
-                        {selectedRegion.isLive ? 'Trực tiếp Open-Meteo' : 'Bộ nhớ đệm vùng'}
+                        {selectedRegion.isLive ? t('mapSrcLiveOpenMeteo') : t('mapSrcRegionalCache')}
                       </span>
                     </div>
                     <h3 className="text-base font-extrabold text-zinc-900 dark:text-zinc-100 mt-1 flex items-center gap-1.5">
                       <CalendarDays className="w-4 h-4 text-emerald-600 shrink-0" />
-                      <span>Kế Hoạch Gieo Trồng Vùng: {selectedRegion.regionName}</span>
+                      <span>{t('mapPlantingPlanPrefix')} {selectedRegion.regionName}</span>
                     </h3>
                   </div>
 
@@ -1182,7 +1206,7 @@ export const AgriMapView: React.FC = () => {
                     className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-60"
                   >
                     <Sparkles className="w-3.5 h-3.5" />
-                    <span>{isSyncingRegionWeather ? 'Đang đồng bộ...' : 'Áp dụng thời tiết vùng'}</span>
+                    <span>{isSyncingRegionWeather ? t('mapSyncingRegion') : t('mapApplyRegionWeather')}</span>
                   </button>
                 </div>
 
@@ -1196,7 +1220,7 @@ export const AgriMapView: React.FC = () => {
                 {/* Key Metrics Grid */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
                   <div className="p-2.5 rounded-2xl bg-zinc-50 dark:bg-zinc-800/70 border border-zinc-200/70 dark:border-zinc-700/70">
-                    <div className="text-[10px] font-bold text-zinc-500 dark:text-zinc-400">Nhiệt độ ({heatmapHorizon})</div>
+                    <div className="text-[10px] font-bold text-zinc-500 dark:text-zinc-400">{t('mapTempLabel', { horizon: heatmapHorizon })}</div>
                     <div className="text-base font-black text-zinc-900 dark:text-zinc-100 mt-0.5">
                       {horizonMetrics.tempC.toFixed(1)}°C
                     </div>
@@ -1209,13 +1233,13 @@ export const AgriMapView: React.FC = () => {
                         <Minus className="w-3 h-3 text-emerald-500" />
                       )}
                       <span>
-                        7 ngày: {selectedRegion.tempTrendDelta >= 0 ? `+${selectedRegion.tempTrendDelta}` : selectedRegion.tempTrendDelta}°C
+                        {t('map7dDelta')} {selectedRegion.tempTrendDelta >= 0 ? `+${selectedRegion.tempTrendDelta}` : selectedRegion.tempTrendDelta}°C
                       </span>
                     </div>
                   </div>
 
                   <div className="p-2.5 rounded-2xl bg-zinc-50 dark:bg-zinc-800/70 border border-zinc-200/70 dark:border-zinc-700/70">
-                    <div className="text-[10px] font-bold text-zinc-500 dark:text-zinc-400">Độ ẩm ({heatmapHorizon})</div>
+                    <div className="text-[10px] font-bold text-zinc-500 dark:text-zinc-400">{t('mapHumidLabel', { horizon: heatmapHorizon })}</div>
                     <div className="text-base font-black text-cyan-700 dark:text-cyan-300 mt-0.5">
                       {Math.round(horizonMetrics.humidityPct)}%
                     </div>
@@ -1228,32 +1252,32 @@ export const AgriMapView: React.FC = () => {
                         <Minus className="w-3 h-3 text-emerald-500" />
                       )}
                       <span>
-                        7 ngày: {selectedRegion.humidityTrendDelta >= 0 ? `+${selectedRegion.humidityTrendDelta}` : selectedRegion.humidityTrendDelta}%
+                        {t('map7dDelta')} {selectedRegion.humidityTrendDelta >= 0 ? `+${selectedRegion.humidityTrendDelta}` : selectedRegion.humidityTrendDelta}%
                       </span>
                     </div>
                   </div>
 
                   <div className="p-2.5 rounded-2xl bg-zinc-50 dark:bg-zinc-800/70 border border-zinc-200/70 dark:border-zinc-700/70">
-                    <div className="text-[10px] font-bold text-zinc-500 dark:text-zinc-400">Biên độ nhiệt & Mưa 7N</div>
+                    <div className="text-[10px] font-bold text-zinc-500 dark:text-zinc-400">{t('mapTempRainRangeLabel')}</div>
                     <div className="text-sm font-extrabold text-zinc-900 dark:text-zinc-100 mt-0.5">
                       {selectedRegion.minTemp7d}°–{selectedRegion.maxTemp7d}°C
                     </div>
                     <div className="text-[10px] font-semibold text-blue-600 dark:text-blue-400 mt-0.5">
-                      Tổng mưa: {selectedRegion.totalRain7d} mm
+                      {t('mapTotalRain', { mm: selectedRegion.totalRain7d })}
                     </div>
                   </div>
 
                   <div className="p-2.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800">
-                    <div className="text-[10px] font-bold text-emerald-800 dark:text-emerald-300">Điểm Thuận Lợi</div>
+                    <div className="text-[10px] font-bold text-emerald-800 dark:text-emerald-300">{t('mapFavorableScore')}</div>
                     <div className="text-base font-black text-emerald-700 dark:text-emerald-300 mt-0.5">
                       {Math.round(horizonMetrics.plantingScore)}/100
                     </div>
                     <div className="text-[10px] font-semibold text-emerald-700/80 dark:text-emerald-400 mt-0.5">
                       {horizonMetrics.plantingScore >= 75
-                        ? 'Khung giờ vàng gieo hạt'
+                        ? t('mapScoreGolden')
                         : horizonMetrics.plantingScore >= 58
-                        ? 'Thích hợp chăm & sang chậu'
-                        : 'Cần che chắn bảo vệ'}
+                        ? t('mapScoreGood')
+                        : t('mapScoreProtect')}
                     </div>
                   </div>
                 </div>
@@ -1261,8 +1285,8 @@ export const AgriMapView: React.FC = () => {
                 {/* 7-Day Daily Temperature & Humidity Trend Chart */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-[11px] font-bold text-zinc-700 dark:text-zinc-300">
-                    <span>Biểu đồ xu hướng nhiệt độ & độ ẩm 7 ngày tới</span>
-                    <span className="text-[10px] font-medium text-zinc-500">Cột xanh: Độ ẩm (%) · Nhãn: Nhiệt TB</span>
+                    <span>{t('map7dChartTitle')}</span>
+                    <span className="text-[10px] font-medium text-zinc-500">{t('map7dChartLegend')}</span>
                   </div>
                   <div className="grid grid-cols-7 gap-1.5 pt-1">
                     {selectedRegion.dailySeries.map((day, idx) => {
@@ -1284,7 +1308,7 @@ export const AgriMapView: React.FC = () => {
                                   : 'bg-gradient-to-t from-emerald-600 to-teal-400'
                               }`}
                               style={{ height: `${barHeightPct}%` }}
-                              title={`Độ ẩm ${day.humidityAvg}% · Mưa ${day.rainMm}mm`}
+                              title={t('mapBarTooltip', { hum: day.humidityAvg, rain: day.rainMm })}
                             />
                           </div>
                           <span className="text-[10px] font-extrabold text-zinc-800 dark:text-zinc-100">
@@ -1302,14 +1326,14 @@ export const AgriMapView: React.FC = () => {
                 {/* Planting Window Guidance & Recommended Crops */}
                 <div className="p-3.5 rounded-2xl bg-emerald-50/80 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800/70 space-y-2">
                   <div className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
-                    Khuyến nghị lịch canh tác:
+                    {t('mapPlantingAdviceLabel')}
                   </div>
                   <p className="text-xs text-zinc-700 dark:text-zinc-300 leading-relaxed">
                     {selectedRegion.plantingWindow}
                   </p>
                   <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
                     <span className="text-[11px] font-bold text-emerald-800 dark:text-emerald-300">
-                      Cây ưu tiên gieo trồng:
+                      {t('mapPriorityCropsLabel')}
                     </span>
                     {selectedRegion.recommendedCrops.map((crop, idx) => (
                       <span
@@ -1335,7 +1359,7 @@ export const AgriMapView: React.FC = () => {
                       {getStationBadge(selectedStation.type).label}
                     </span>
                     <span className="text-xs text-emerald-700 dark:text-emerald-400 font-extrabold">
-                      Cách vườn bạn ~{selectedStation.distanceKm || calculateOfflineDistance(farmLocation.lat, farmLocation.lng, selectedStation.lat, selectedStation.lng)} km
+                      {t('mapDistanceFromFarm', { km: selectedStation.distanceKm || calculateOfflineDistance(farmLocation.lat, farmLocation.lng, selectedStation.lat, selectedStation.lng) })}
                     </span>
                   </div>
                   <h3 className="text-base sm:text-lg font-extrabold text-zinc-900 dark:text-zinc-100 mt-1">
@@ -1350,14 +1374,14 @@ export const AgriMapView: React.FC = () => {
                     className="px-3 py-2 bg-emerald-600 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 hover:bg-emerald-700 shadow-xs"
                   >
                     <Phone className="w-3.5 h-3.5" />
-                    <span>Gọi ({selectedStation.phone})</span>
+                    <span>{t('svcCallShort')} ({selectedStation.phone})</span>
                   </a>
 
                   {/* Copy Hotline */}
                   <button
                     onClick={() => handleCopyPhone(selectedStation.phone)}
                     className="px-2.5 py-2 border border-zinc-300 dark:border-zinc-700 rounded-xl text-xs font-semibold hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
-                    title="Sao chép số điện thoại"
+                    title={t('mapCopyPhoneTitle')}
                   >
                     {copiedPhone === selectedStation.phone ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5 text-zinc-500" />}
                   </button>
@@ -1368,7 +1392,7 @@ export const AgriMapView: React.FC = () => {
                     className="px-3 py-2 bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300 rounded-xl text-xs font-bold flex items-center gap-1.5 hover:bg-blue-100 cursor-pointer"
                   >
                     <Route className="w-3.5 h-3.5" />
-                    <span>Chỉ Đường Offline</span>
+                    <span>{t('mapOfflineRouteBtn')}</span>
                   </button>
 
                   {/* Bookmark Button */}
@@ -1379,7 +1403,7 @@ export const AgriMapView: React.FC = () => {
                         ? 'border-amber-400 bg-amber-50 text-amber-600 dark:bg-amber-950/40'
                         : 'border-zinc-300 dark:border-zinc-700 text-zinc-400 hover:text-amber-500'
                     }`}
-                    title="Lưu trạm vào mục ưu tiên ngoại tuyến"
+                    title={t('mapBookmarkTitle')}
                   >
                     <Bookmark className={`w-3.5 h-3.5 ${bookmarkedStationIds.includes(selectedStation.id) ? 'fill-amber-500' : ''}`} />
                   </button>
@@ -1393,13 +1417,13 @@ export const AgriMapView: React.FC = () => {
                 </div>
                 <div className="flex items-center gap-1.5">
                   <Clock className="w-4 h-4 text-amber-500 shrink-0" />
-                  <span>Giờ mở cửa: {selectedStation.openingHours}</span>
+                  <span>{t('mapOpeningHours')} {selectedStation.openingHours}</span>
                 </div>
               </div>
 
               <div className="space-y-1.5 pt-1">
                 <span className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                  Dịch vụ & Vật tư có sẵn tại trạm (Lưu trong cache):
+                  {t('mapAvailableServices')}
                 </span>
                 <div className="flex flex-wrap gap-1.5">
                   {selectedStation.services.map((svc, i) => (
@@ -1421,27 +1445,27 @@ export const AgriMapView: React.FC = () => {
           <div className="bg-white dark:bg-zinc-900 rounded-3xl p-4 border border-zinc-200 dark:border-zinc-800 shadow-xs space-y-3">
             <h3 className="font-extrabold text-sm text-zinc-900 dark:text-zinc-100 flex items-center gap-1.5">
               <Store className="w-4 h-4 text-emerald-600" />
-              <span>Cơ Sở Cung Ứng Trong Vùng (Cache)</span>
+              <span>{t('mapDirHeading')}</span>
             </h3>
 
             {/* Filter tags */}
             <div className="flex flex-wrap gap-1">
               {[
-                { id: 'all', label: 'Tất cả' },
-                { id: 'supply', label: 'Vật tư' },
-                { id: 'organic_station', label: 'Trạm hữu cơ' },
-                { id: 'nursery', label: 'Vườn ươm' }
-              ].map(t => (
+                { id: 'all', label: t('mapFilterAll') },
+                { id: 'supply', label: t('mapFilterSupply') },
+                { id: 'organic_station', label: t('mapFilterOrganic') },
+                { id: 'nursery', label: t('mapFilterNursery') }
+              ].map(filterOpt => (
                 <button
-                  key={t.id}
-                  onClick={() => setSelectedType(t.id)}
+                  key={filterOpt.id}
+                  onClick={() => setSelectedType(filterOpt.id)}
                   className={`px-2.5 py-1 rounded-xl text-xs font-semibold cursor-pointer transition-colors ${
-                    selectedType === t.id
+                    selectedType === filterOpt.id
                       ? 'bg-emerald-600 text-white font-bold'
                       : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400'
                   }`}
                 >
-                  {t.label}
+                  {filterOpt.label}
                 </button>
               ))}
             </div>
@@ -1451,7 +1475,7 @@ export const AgriMapView: React.FC = () => {
               <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-2.5" />
               <input
                 type="text"
-                placeholder="Tìm cửa hàng, phân bón, chế phẩm..."
+                placeholder={t('mapSearchPlaceholder')}
                 value={searchTerm}
                 onChange={e => setSearchTerm(e.target.value)}
                 className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-xs text-zinc-800 dark:text-zinc-200"
@@ -1480,7 +1504,7 @@ export const AgriMapView: React.FC = () => {
                     </span>
                     <div className="flex items-center gap-1.5">
                       {isBookmarked && (
-                        <span className="w-2 h-2 rounded-full bg-amber-500" title="Đã lưu ưu tiên" />
+                        <span className="w-2 h-2 rounded-full bg-amber-500" title={t('mapBookmarkedTooltip')} />
                       )}
                       <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
                         {st.distanceKm} km
@@ -1499,7 +1523,7 @@ export const AgriMapView: React.FC = () => {
                       {st.rating}
                     </span>
                     <span className="text-emerald-600 dark:text-emerald-400 font-bold hover:underline">
-                      Xem chỉ đường →
+                      {t('mapViewDirections')}
                     </span>
                   </div>
                 </div>
@@ -1517,7 +1541,7 @@ export const AgriMapView: React.FC = () => {
               <div className="flex items-center gap-2">
                 <Route className="w-5 h-5 text-emerald-600" />
                 <h3 className="font-extrabold text-sm sm:text-base text-zinc-900 dark:text-zinc-100">
-                  Lộ Trình Ngoại Tuyến (Offline Direction Guide)
+                  {t('mapRouteModalTitle')}
                 </h3>
               </div>
               <button
@@ -1530,15 +1554,15 @@ export const AgriMapView: React.FC = () => {
 
             <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 rounded-2xl border border-emerald-200 dark:border-emerald-800 space-y-1.5 text-xs">
               <div className="flex items-center justify-between font-bold">
-                <span className="text-zinc-700 dark:text-zinc-300">Điểm xuất phát:</span>
+                <span className="text-zinc-700 dark:text-zinc-300">{t('mapRouteOrigin')}</span>
                 <span className="text-emerald-800 dark:text-emerald-300">{farmLocation.name}</span>
               </div>
               <div className="flex items-center justify-between font-bold">
-                <span className="text-zinc-700 dark:text-zinc-300">Điểm đến:</span>
+                <span className="text-zinc-700 dark:text-zinc-300">{t('mapRouteDest')}</span>
                 <span className="text-emerald-800 dark:text-emerald-300">{selectedStation.name}</span>
               </div>
               <div className="flex items-center justify-between pt-1 border-t border-emerald-200 dark:border-emerald-800 text-emerald-950 dark:text-emerald-100 font-black">
-                <span>Khoảng cách tính toán ngoại tuyến:</span>
+                <span>{t('mapRouteOfflineDist')}</span>
                 <span>~{selectedStation.distanceKm || calculateOfflineDistance(farmLocation.lat, farmLocation.lng, selectedStation.lat, selectedStation.lng)} km</span>
               </div>
             </div>
@@ -1546,7 +1570,7 @@ export const AgriMapView: React.FC = () => {
             {/* Offline Steps Simulation */}
             <div className="space-y-2 text-xs">
               <span className="font-bold text-zinc-800 dark:text-zinc-200 block">
-                Chỉ dẫn lộ trình xe máy / xe ba gác nông vụ:
+                {t('mapRouteStepsHeading')}
               </span>
               <div className="space-y-2 pl-1">
                 <div className="flex items-start gap-2.5">
@@ -1554,9 +1578,9 @@ export const AgriMapView: React.FC = () => {
                     1
                   </span>
                   <div>
-                    <span className="font-bold block">Khởi hành từ vườn:</span>
+                    <span className="font-bold block">{t('mapRouteStep1Title')}</span>
                     <span className="text-zinc-500 text-[11px]">
-                      Di chuyển theo hướng trục đường liên xã ({farmLocation.address.split(',')[0]}).
+                      {t('mapRouteStep1Desc', { street: farmLocation.address.split(',')[0] })}
                     </span>
                   </div>
                 </div>
@@ -1566,9 +1590,9 @@ export const AgriMapView: React.FC = () => {
                     2
                   </span>
                   <div>
-                    <span className="font-bold block">Rẽ vào trục lộ chính:</span>
+                    <span className="font-bold block">{t('mapRouteStep2Title')}</span>
                     <span className="text-zinc-500 text-[11px]">
-                      Chạy thẳng khoảng {Math.round((selectedStation.distanceKm || 3) * 0.7 * 10) / 10} km hướng về phía {selectedStation.province}.
+                      {t('mapRouteStep2Desc', { km: Math.round((selectedStation.distanceKm || 3) * 0.7 * 10) / 10, province: selectedStation.province })}
                     </span>
                   </div>
                 </div>
@@ -1578,9 +1602,9 @@ export const AgriMapView: React.FC = () => {
                     3
                   </span>
                   <div>
-                    <span className="font-bold block">Đến cơ sở cung ứng:</span>
+                    <span className="font-bold block">{t('mapRouteStep3Title')}</span>
                     <span className="text-zinc-500 text-[11px]">
-                      Cơ sở nằm tại {selectedStation.address}. Bấm nút gọi <strong>{selectedStation.phone}</strong> nếu cần nhân viên hướng dẫn điểm bốc dỡ phân bón.
+                      {t('mapRouteStep3Desc', { address: selectedStation.address, phone: selectedStation.phone })}
                     </span>
                   </div>
                 </div>
@@ -1593,13 +1617,13 @@ export const AgriMapView: React.FC = () => {
                 className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5"
               >
                 <Phone className="w-3.5 h-3.5" />
-                <span>Gọi Cửa Hàng Ngay</span>
+                <span>{t('mapCallShopNow')}</span>
               </a>
               <button
                 onClick={() => setShowOfflineRouteModal(false)}
                 className="px-4 py-2.5 bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-bold text-xs rounded-xl"
               >
-                Đóng
+                {t('close')}
               </button>
             </div>
           </div>
@@ -1612,13 +1636,13 @@ export const AgriMapView: React.FC = () => {
           <div className="bg-white dark:bg-zinc-900 rounded-3xl p-6 max-w-md w-full border border-zinc-200 dark:border-zinc-800 shadow-2xl space-y-4">
             <h3 className="font-bold text-sm text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
               <MapPin className="w-4 h-4 text-emerald-600" />
-              <span>Cập Nhật Khu Vực Canh Tác Của Bạn</span>
+              <span>{t('mapEditModalTitle')}</span>
             </h3>
 
             <form onSubmit={handleSaveFarmLocation} className="space-y-3 text-xs">
               <div>
                 <label className="font-semibold block mb-1 text-zinc-700 dark:text-zinc-300">
-                  Tên Vườn / Nông Trại
+                  {t('mapEditFarmName')}
                 </label>
                 <input
                   type="text"
@@ -1631,7 +1655,7 @@ export const AgriMapView: React.FC = () => {
 
               <div>
                 <label className="font-semibold block mb-1 text-zinc-700 dark:text-zinc-300">
-                  Địa chỉ cụ thể
+                  {t('mapEditFarmAddr')}
                 </label>
                 <input
                   type="text"
@@ -1648,13 +1672,13 @@ export const AgriMapView: React.FC = () => {
                   onClick={() => setShowEditLocationModal(false)}
                   className="flex-1 py-2 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-bold"
                 >
-                  Hủy
+                  {t('svcCancel')}
                 </button>
                 <button
                   type="submit"
                   className="flex-1 py-2 rounded-xl bg-emerald-600 text-white font-bold hover:bg-emerald-700"
                 >
-                  Lưu Vị Trí Vườn
+                  {t('mapSaveFarmBtn')}
                 </button>
               </div>
             </form>

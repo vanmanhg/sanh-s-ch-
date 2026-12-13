@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle, RotateCw } from 'lucide-react';
+import i18n from '../i18n';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -41,12 +42,10 @@ export class ErrorBoundary extends React.Component<
           </div>
           <div className="space-y-1.5">
             <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
-              {isQuotaError ? 'Firestore Daily Quota Reached' : 'Something went wrong'}
+              {isQuotaError ? i18n.t('errQuotaTitle') : i18n.t('errGenericTitle')}
             </h2>
             <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed break-words">
-              {isQuotaError
-                ? 'Free daily Firestore quota has been reached and resets tomorrow. You can inspect quota details on Firebase Pricing (Spark plan, Enterprise edition).'
-                : this.state.errorMessage}
+              {isQuotaError ? i18n.t('errQuotaDesc') : this.state.errorMessage}
             </p>
           </div>
           <button
@@ -55,7 +54,7 @@ export class ErrorBoundary extends React.Component<
             className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
           >
             <RotateCw className="w-3.5 h-3.5" />
-            <span>Try Again</span>
+            <span>{i18n.t('errTryAgainBtn')}</span>
           </button>
         </div>
       </div>

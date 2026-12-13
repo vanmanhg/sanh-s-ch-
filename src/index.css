@@ -1,11 +1,86 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+:root {
+  --ds-canvas: #f8fafc;
+  --ds-surface: #ffffff;
+  --ds-surface-muted: #f1f5f9;
+  --ds-border: #e2e8f0;
+  --ds-border-strong: #cbd5e1;
+  --ds-text-primary: #0f172a;
+  --ds-text-secondary: #475569;
+  --ds-text-muted: #64748b;
+  --ds-brand: #059669;
+  --ds-brand-hover: #047857;
+  --ds-brand-soft: #ecfdf5;
+  --ds-weather-surface: #f8fafc;
+  --ds-weather-border: #cbd5e1;
+  --ds-alert-danger-bg: #fff1f2;
+  --ds-alert-danger-border: #fecdd3;
+  --ds-alert-warning-bg: #fffbeb;
+  --ds-alert-warning-border: #fde68a;
+  --ds-water-bg: #f0f9ff;
+  --ds-water-border: #bae6fd;
+  --ds-water-accent: #0284c7;
+}
+
+.dark {
+  --ds-canvas: #090b0f;
+  --ds-surface: #11161d;
+  --ds-surface-muted: #18202b;
+  --ds-border: #232d3b;
+  --ds-border-strong: #334155;
+  --ds-text-primary: #f1f5f9;
+  --ds-text-secondary: #cbd5e1;
+  --ds-text-muted: #94a3b8;
+  --ds-brand: #10b981;
+  --ds-brand-hover: #059669;
+  --ds-brand-soft: rgba(16, 185, 129, 0.14);
+  --ds-weather-surface: #121923;
+  --ds-weather-border: #2d3b4e;
+  --ds-alert-danger-bg: #2a0d16;
+  --ds-alert-danger-border: rgba(244, 63, 94, 0.55);
+  --ds-alert-warning-bg: #241608;
+  --ds-alert-warning-border: rgba(245, 158, 11, 0.55);
+  --ds-water-bg: #0b2538;
+  --ds-water-border: rgba(56, 189, 248, 0.5);
+  --ds-water-accent: #38bdf8;
+}
+
 @layer base {
+  html {
+    background-color: var(--ds-canvas);
+    color: var(--ds-text-primary);
+  }
+
   body {
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+    background-color: var(--ds-canvas);
+    color: var(--ds-text-primary);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  .font-mono,
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 

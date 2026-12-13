@@ -1,6 +1,11 @@
-export type Language = 'vi' | 'en' | 'zh' | 'km' | 'ja';
+export type Language = 'vi' | 'en' | 'zh' | 'km' | 'ja' | 'th' | 'ms' | 'id' | 'hi' | 'pt';
 export type ThemeMode = 'light' | 'dark';
 export type ThemePreference = ThemeMode | 'system';
+
+export interface SoilMoistureReading {
+  date: string; // YYYY-MM-DD
+  moisturePercent: number;
+}
 
 export interface Plant {
   id: string;
@@ -9,6 +14,7 @@ export interface Plant {
   category: 'indoor' | 'vegetable' | 'fruit' | 'flower' | 'herb' | 'bonsai';
   imageUrl: string;
   wateringFrequencyDays: number;
+  fertilizingFrequencyDays?: number;
   lastWatered: string; // ISO date string
   lastFertilized?: string;
   sunlight: 'full_sun' | 'partial_sun' | 'shade' | 'indirect';
@@ -18,7 +24,10 @@ export interface Plant {
   soilMoisturePercent?: number; // e.g. 32%
   minMoistureThreshold?: number; // e.g. 50%
   maxMoistureThreshold?: number; // e.g. 80%
+  soilMoistureHistory?: SoilMoistureReading[];
   recommendedWaterAmount?: string; // e.g. '500ml' or '30 Lít'
+  recommendedFertilizer?: string;
+  aiScheduleUpdatedAt?: string;
   notes?: string;
   location?: string;
   createdAt: string;
@@ -99,6 +108,22 @@ export interface WeatherForecastHour {
   conditionLabel: string;
 }
 
+export interface WeatherForecastDay {
+  date: string;
+  tempMax: number;
+  tempMin: number;
+  tempMean: number;
+  humidityMean: number;
+  humidityMax: number;
+  humidityMin: number;
+  precipitationMm: number;
+  windSpeedKmH: number;
+  uvIndexMax: number;
+  weatherCode: number;
+  conditionLabel: string;
+  condition: 'sunny' | 'rainy' | 'storm' | 'cloudy' | 'heatwave' | 'frost';
+}
+
 export interface WeatherAlertThresholds {
   heatThresholdC: number;
   rainThresholdMm: number;
@@ -121,6 +146,7 @@ export interface WeatherCondition {
   dataSource?: string;
   syncedAt?: string;
   forecast24h?: WeatherForecastHour[];
+  forecast7d?: WeatherForecastDay[];
 }
 
 export interface WeatherAlert {
@@ -136,7 +162,63 @@ export interface WeatherAlert {
   timestamp: string;
 }
 
-export type ForumCategory = 'qa' | 'seed_exchange' | 'experience' | 'showcase';
+export type ForumCategory = 'qa' | 'seed_exchange' | 'experience' | 'showcase' | 'produce_trade';
+
+export type SocialPlatformId =
+  | 'facebook'
+  | 'zalo'
+  | 'telegram'
+  | 'whatsapp'
+  | 'instagram'
+  | 'line'
+  | 'tiktok';
+
+export type SocialHandlesMap = Partial<Record<SocialPlatformId, string>>;
+
+export type AuthorCommunityRole = 'farmer' | 'expert' | 'gardener';
+
+export interface ForumTradeDetails {
+  tradeType: 'sell' | 'buy';
+  productName: string;
+  priceVnd: number;
+  unit: string;
+  quantityLabel: string;
+  certification?: string;
+  harvestDate?: string;
+  tradeStatus: 'open' | 'reserved' | 'sold';
+  linkedMarketItemId?: string;
+}
+
+export interface ForumTradeInquiry {
+  id: string;
+  buyerId: string;
+  sellerId: string;
+  postId: string;
+  buyerName: string;
+  sellerName: string;
+  productName: string;
+  tradeType: 'sell' | 'buy';
+  quantityCount: number;
+  unit: string;
+  agreedPriceVnd: number;
+  totalVnd: number;
+  deliveryMethod: 'pickup' | 'local_delivery' | 'express_post';
+  preferredSocialPlatform: SocialPlatformId | 'in_app';
+  contactNote?: string;
+  status: 'pending' | 'accepted' | 'completed' | 'cancelled';
+  createdAt: string;
+  createdAtMs?: number;
+}
+
+export interface UserSocialProfile {
+  uid?: string;
+  role: AuthorCommunityRole;
+  regionLabel: string;
+  bio?: string;
+  specialtyCrops: string[];
+  socialChannels: SocialHandlesMap;
+  autoCrossPost: boolean;
+}
 
 export interface ForumSeedDetails {
   seedName: string;
@@ -159,10 +241,13 @@ export interface PostComment {
   likes?: number;
   isLiked?: boolean;
   images?: string[];
+  ownerId?: string;
+  authorRole?: AuthorCommunityRole | 'ai';
 }
 
 export interface CommunityPost {
   id: string;
+  ownerId?: string;
   category?: ForumCategory;
   title?: string;
   author: {
@@ -170,15 +255,21 @@ export interface CommunityPost {
     avatar: string;
     badge: string;
     location: string;
+    role?: AuthorCommunityRole;
   };
   createdAt: string;
+  createdAtMs?: number;
   content: string;
   images: string[];
   tags: string[];
   likes: number;
+  sharesCount?: number;
   isLiked?: boolean;
   isSolved?: boolean;
   seedDetails?: ForumSeedDetails;
+  tradeDetails?: ForumTradeDetails;
+  socialChannels?: SocialHandlesMap;
+  isFirestoreSynced?: boolean;
   comments: PostComment[];
 }
 
@@ -417,3 +508,17 @@ export interface VideoGuideItem {
   summary: string;
   steps: string[];
 }
+
+export interface FarmProfile {
+  id: string;
+  name: string;
+  region: string;
+  address: string;
+  lat: number;
+  lng: number;
+  areaLabel: string;
+  farmType: 'home' | 'farm' | 'enterprise';
+  weatherCityKey: string;
+  isCustom?: boolean;
+}
+

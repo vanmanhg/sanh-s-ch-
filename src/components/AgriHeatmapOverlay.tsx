@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useMap, useMapsLibrary, AdvancedMarker } from '@vis.gl/react-google-maps';
 import {
   RegionalClimatePoint,
@@ -185,6 +186,7 @@ export const StaticCachedHeatmapLayer: React.FC<StaticCachedHeatmapLayerProps> =
   selectedRegionId,
   onSelectRegion,
 }) => {
+  const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [size, setSize] = useState<{ width: number; height: number }>({ width: 760, height: 420 });
@@ -249,7 +251,7 @@ export const StaticCachedHeatmapLayer: React.FC<StaticCachedHeatmapLayerProps> =
                 ? 'z-30 scale-110 ring-2 ring-white border-zinc-900'
                 : 'z-15 border-white/70 hover:scale-105'
             }`}
-            title={`${pt.regionName}: ${formatMetricValue(val, metric)} — Nhấn để xem lịch gieo trồng`}
+            title={`${pt.regionName}: ${formatMetricValue(val, metric)} — ${t('heatmapClickHint')}`}
           >
             {formatMetricValue(val, metric)}
           </button>

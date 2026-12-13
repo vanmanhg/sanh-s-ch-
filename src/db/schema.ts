@@ -55,6 +55,35 @@ export const careTasks = pgTable('care_tasks', {
   createdAt: timestamp('created_at').defaultNow(),
 });
 
+// 4. User Security, 2FA (TOTP) & Privacy Consent Profiles (encrypted TOTP secret)
+export const userSecurityProfiles = pgTable('user_security_profiles', {
+  id: serial('id').primaryKey(),
+  uid: text('uid').notNull().unique(),
+  totpEnabled: boolean('totp_enabled').notNull().default(false),
+  totpEncryptedSecret: text('totp_encrypted_secret'),
+  totpPendingEncryptedSecret: text('totp_pending_encrypted_secret'),
+  lastUsedTotpStep: integer('last_used_totp_step'),
+  recoveryCodeHashes: text('recovery_code_hashes'),
+  stepUpRequiredForTx: boolean('step_up_required_for_tx').notNull().default(true),
+  consentEssential: boolean('consent_essential').notNull().default(true),
+  consentAiDiagnosis: boolean('consent_ai_diagnosis').notNull().default(true),
+  consentLocationWeather: boolean('consent_location_weather').notNull().default(true),
+  consentPushAlerts: boolean('consent_push_alerts').notNull().default(false),
+  consentUpdatedAt: timestamp('consent_updated_at').defaultNow(),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
+// 5. Security & Data Compliance Audit Log
+export const securityAuditLogs = pgTable('security_audit_logs', {
+  id: serial('id').primaryKey(),
+  uid: text('uid').notNull(),
+  eventType: text('event_type').notNull(),
+  summary: text('summary').notNull(),
+  ipHint: text('ip_hint'),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
 // Relationships
 export const usersRelations = relations(users, ({ many }) => ({
   carePlans: many(carePlans),

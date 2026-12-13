@@ -31,8 +31,8 @@
         },
         "preferredLanguage": {
           "type": "string",
-          "description": "User's persisted UI language preference across up to five supported languages.",
-          "enum": ["vi", "en", "zh", "km", "ja"],
+          "description": "User's persisted UI language preference across up to ten supported languages.",
+          "enum": ["vi", "en", "zh", "km", "ja", "th", "ms", "id", "hi", "pt"],
           "maxLength": 10
         },
         "createdAt": {
@@ -71,6 +71,11 @@
           "minLength": 1,
           "maxLength": 120
         },
+        "scientificName": {
+          "type": "string",
+          "description": "Latin scientific name of the diagnosed plant.",
+          "maxLength": 160
+        },
         "diseaseName": {
           "type": "string",
           "description": "Identified disease or pest condition.",
@@ -97,6 +102,30 @@
           "type": "boolean",
           "description": "Whether the plant appears healthy."
         },
+        "affectedAreaPercent": {
+          "type": "integer",
+          "description": "Estimated percentage of affected foliage or tissue (0 to 100)."
+        },
+        "spreadRisk": {
+          "type": "string",
+          "description": "Contagion spread risk across nearby plants.",
+          "enum": ["low", "medium", "high"],
+          "maxLength": 20
+        },
+        "quarantineRecommended": {
+          "type": "boolean",
+          "description": "Whether isolating the infected plant is recommended."
+        },
+        "immediateAction": {
+          "type": "string",
+          "description": "Urgent immediate first-aid treatment guidance.",
+          "maxLength": 500
+        },
+        "firstAidTiming": {
+          "type": "string",
+          "description": "Timeframe for taking immediate first-aid action.",
+          "maxLength": 100
+        },
         "causes": {
           "type": "string",
           "description": "Root causes of the condition.",
@@ -121,6 +150,30 @@
         "prevention": {
           "type": "array",
           "description": "Bounded list of prevention steps (max 10)."
+        },
+        "lightRequirement": {
+          "type": "string",
+          "description": "Sunlight requirement for species recovery and ongoing care.",
+          "maxLength": 300
+        },
+        "waterRequirement": {
+          "type": "string",
+          "description": "Watering guidance for species recovery and ongoing care.",
+          "maxLength": 300
+        },
+        "wateringFrequencyDays": {
+          "type": "integer",
+          "description": "Recommended watering interval in days (1 to 30)."
+        },
+        "soilType": {
+          "type": "string",
+          "description": "Suitable soil or substrate mix.",
+          "maxLength": 300
+        },
+        "fertilizerSchedule": {
+          "type": "string",
+          "description": "Recommended fertilizing guidance.",
+          "maxLength": 300
         },
         "farmerNotes": {
           "type": "string",
@@ -338,6 +391,379 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ForumPost": {
+      "title": "ForumPost",
+      "description": "Public-safe agricultural forum post for sharing farming experiences, Q&A, seed exchanges, garden showcases, and direct farmer/expert produce trade listings (zero PII).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the post author.",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "visibility": {
+          "type": "string",
+          "description": "Forum visibility state.",
+          "enum": ["public"],
+          "maxLength": 20
+        },
+        "category": {
+          "type": "string",
+          "description": "Forum discussion or trade category.",
+          "enum": ["qa", "seed_exchange", "experience", "showcase", "produce_trade"],
+          "maxLength": 30
+        },
+        "title": {
+          "type": "string",
+          "description": "Post headline.",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "content": {
+          "type": "string",
+          "description": "Post body content.",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Display name of farmer, gardener, or expert.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "authorRole": {
+          "type": "string",
+          "description": "Community role of the author.",
+          "enum": ["farmer", "expert", "gardener"],
+          "maxLength": 20
+        },
+        "authorBadge": {
+          "type": "string",
+          "description": "Short author specialty label.",
+          "maxLength": 80
+        },
+        "regionLabel": {
+          "type": "string",
+          "description": "General province or agricultural region (no street PII).",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "tags": {
+          "type": "array",
+          "description": "Bounded list of topic tags (max 6 items, max 40 chars each)."
+        },
+        "imageUrls": {
+          "type": "array",
+          "description": "Bounded list of compact image data URLs or safe URLs (max 4 items)."
+        },
+        "isSolved": {
+          "type": "boolean",
+          "description": "Whether a Q&A question is marked solved."
+        },
+        "likesCount": {
+          "type": "integer",
+          "description": "Non-negative community likes counter."
+        },
+        "commentsCount": {
+          "type": "integer",
+          "description": "Non-negative comments counter."
+        },
+        "sharesCount": {
+          "type": "integer",
+          "description": "Non-negative social shares counter."
+        },
+        "tradeSummary": {
+          "type": "object",
+          "description": "Structured produce trade listing details for direct farmer/expert buying and selling."
+        },
+        "socialChannels": {
+          "type": "object",
+          "description": "Public social media handles/URLs (Facebook, Zalo, Telegram, WhatsApp, Instagram, Line, TikTok)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when post was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when post was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "visibility",
+        "category",
+        "title",
+        "content",
+        "authorName",
+        "authorRole",
+        "regionLabel",
+        "likesCount",
+        "commentsCount",
+        "sharesCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ForumComment": {
+      "title": "ForumComment",
+      "description": "Reply or expert agronomy recommendation attached under /forumPosts/{postId}/comments/{commentId}.",
+      "type": "object",
+      "properties": {
+        "postId": {
+          "type": "string",
+          "description": "Parent forum post ID.",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of comment author.",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Display name of commenter.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "authorRole": {
+          "type": "string",
+          "description": "Role of commenter.",
+          "enum": ["farmer", "expert", "gardener", "ai"],
+          "maxLength": 20
+        },
+        "content": {
+          "type": "string",
+          "description": "Comment body.",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "isExpert": {
+          "type": "boolean",
+          "description": "Whether the comment is authored by an agricultural expert or AI agronomist."
+        },
+        "isHelpfulSolution": {
+          "type": "boolean",
+          "description": "Whether marked as helpful solution."
+        },
+        "likesCount": {
+          "type": "integer",
+          "description": "Non-negative comment likes count."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when comment was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when comment was updated."
+        }
+      },
+      "required": [
+        "postId",
+        "ownerId",
+        "authorName",
+        "authorRole",
+        "content",
+        "isExpert",
+        "isHelpfulSolution",
+        "likesCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProduceTradeInquiry": {
+      "title": "ProduceTradeInquiry",
+      "description": "Participant-isolated direct produce buy/sell inquiry or order between buyer and farmer/expert.",
+      "type": "object",
+      "properties": {
+        "buyerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the buyer.",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "sellerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the seller.",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "postId": {
+          "type": "string",
+          "description": "Referenced forum post ID.",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "buyerName": {
+          "type": "string",
+          "description": "Buyer display name.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "sellerName": {
+          "type": "string",
+          "description": "Seller display name.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "productName": {
+          "type": "string",
+          "description": "Name of produce or agricultural item.",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "tradeType": {
+          "type": "string",
+          "description": "Whether listing is sell or buy.",
+          "enum": ["sell", "buy"],
+          "maxLength": 10
+        },
+        "quantityCount": {
+          "type": "integer",
+          "description": "Requested quantity count (1..100000)."
+        },
+        "unit": {
+          "type": "string",
+          "description": "Unit of measure (kg, crate, pot).",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "agreedPriceVnd": {
+          "type": "integer",
+          "description": "Unit price in VND."
+        },
+        "totalVnd": {
+          "type": "integer",
+          "description": "Estimated total in VND."
+        },
+        "deliveryMethod": {
+          "type": "string",
+          "description": "Preferred delivery method.",
+          "enum": ["pickup", "local_delivery", "express_post"],
+          "maxLength": 25
+        },
+        "preferredSocialPlatform": {
+          "type": "string",
+          "description": "Chosen social messaging platform or in-app channel.",
+          "enum": ["facebook", "zalo", "telegram", "whatsapp", "instagram", "line", "tiktok", "in_app"],
+          "maxLength": 20
+        },
+        "contactNote": {
+          "type": "string",
+          "description": "Private buyer-to-seller inquiry message.",
+          "maxLength": 300
+        },
+        "status": {
+          "type": "string",
+          "description": "Lifecycle status of the direct trade inquiry.",
+          "enum": ["pending", "accepted", "completed", "cancelled"],
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of update."
+        }
+      },
+      "required": [
+        "buyerId",
+        "sellerId",
+        "postId",
+        "buyerName",
+        "sellerName",
+        "productName",
+        "tradeType",
+        "quantityCount",
+        "unit",
+        "agreedPriceVnd",
+        "totalVnd",
+        "deliveryMethod",
+        "preferredSocialPlatform",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SocialProfile": {
+      "title": "SocialProfile",
+      "description": "Owner-managed connected social media channels (Facebook, Zalo, Telegram, WhatsApp, Instagram, Line, TikTok) and farmer/expert role metadata.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching document ID.",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "role": {
+          "type": "string",
+          "description": "User agricultural community role.",
+          "enum": ["farmer", "expert", "gardener"],
+          "maxLength": 20
+        },
+        "regionLabel": {
+          "type": "string",
+          "description": "General province or growing area.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "bio": {
+          "type": "string",
+          "description": "Short farm or agronomy expertise bio.",
+          "maxLength": 280
+        },
+        "specialtyCrops": {
+          "type": "array",
+          "description": "Bounded list of crops or specialties (max 6)."
+        },
+        "socialChannels": {
+          "type": "object",
+          "description": "Connected social platform handles/URLs across up to 7 supported networks."
+        },
+        "autoCrossPost": {
+          "type": "boolean",
+          "description": "Whether to attach social links automatically when publishing forum posts."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when social profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when social profile was updated."
+        }
+      },
+      "required": [
+        "uid",
+        "role",
+        "regionLabel",
+        "autoCrossPost",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -356,6 +782,22 @@
     "/growthJournals/{entryId}": {
       "schema": { "$ref": "#/entities/GrowthJournalEntry" },
       "description": "Daily plant growth journal entries (notes, observations, and photos) owned by authenticated gardeners."
+    },
+    "/forumPosts/{postId}": {
+      "schema": { "$ref": "#/entities/ForumPost" },
+      "description": "Public-safe community forum posts for experience sharing, Q&A, seed exchanges, showcases, and direct produce trade listings."
+    },
+    "/forumPosts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/ForumComment" },
+      "description": "Subcollection of community replies and expert agronomy solutions under a forum post."
+    },
+    "/tradeInquiries/{inquiryId}": {
+      "schema": { "$ref": "#/entities/ProduceTradeInquiry" },
+      "description": "Participant-isolated direct produce buy/sell inquiries between buyers and farmers/experts."
+    },
+    "/socialProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/SocialProfile" },
+      "description": "Authenticated gardener/farmer/expert social media channel links keyed by Firebase Auth UID."
     }
   }
 }

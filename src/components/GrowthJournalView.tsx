@@ -15,14 +15,21 @@ import {
   Calendar,
   Camera,
   Check,
+  CloudOff,
   Droplets,
   Edit3,
+  GitCommitHorizontal,
   Image as ImageIcon,
+  LayoutList,
   Leaf,
+  Link2,
   Loader2,
   LogIn,
+  Mic,
+  MicOff,
   Plus,
   QrCode,
+  RefreshCw,
   Ruler,
   ScanLine,
   Search,
@@ -32,11 +39,36 @@ import {
 } from 'lucide-react';
 import { PlantQrLabelModal } from './PlantQrLabelModal';
 import { QrPlantScannerModal } from './QrPlantScannerModal';
+import { GrowthTimelinePanel } from './GrowthTimelinePanel';
+import { JournalSmartRemindersPanel } from './JournalSmartRemindersPanel';
+import { buildPlantJournalQrUrl } from '../utils/qrPlantLabels';
+import {
+  evaluateJournalSmartReminders,
+  saveJournalReminderSnapshot,
+  snoozeJournalReminder,
+} from '../utils/journalSmartReminders';
+import {
+  parseVoiceToJournalLocally,
+  SttEngineMode,
+  useHybridSpeechToText,
+} from '../hooks/useHybridSpeechToText';
+import {
+  getLocalPendingJournals,
+  OfflinePendingJournalRecord,
+  removeLocalPendingJournal,
+  saveLocalPendingJournal,
+  subscribeOutboxChanges,
+} from '../utils/offlineOutbox';
 
 interface GrowthJournalViewProps {
   initialPlantId?: string | null;
+  initialEntryId?: string | null;
   scanNonce?: number;
   onClearInitialPlantId?: () => void;
+}
+
+interface MergedJournalRecord extends GrowthJournalRecord {
+  source: 'cloud' | 'garden' | 'offline_pending';
 }
 
 const getTodayLocalDate = (): string => {
@@ -57,23 +89,39 @@ const QUICK_TAGS_BY_LANG: Record<string, string[]> = {
 
 export const GrowthJournalView: React.FC<GrowthJournalViewProps> = ({
   initialPlantId,
+  initialEntryId,
   scanNonce = 0,
   onClearInitialPlantId,
 }) => {
-  const { plants, weather, addGrowthEntry, t, language, localeTag } = useApp();
+  const {
+    plants,
+    weather,
+    addGrowthEntry,
+    waterPlant,
+    fertilizePlant,
+    t,
+    language,
+    localeTag,
+    isOffline,
+    isSyncingOutbox,
+    syncOfflineOutboxNow,
+  } = useApp();
   const { user, authReady, isSigningIn, signInWithGoogle } = useFirebaseAuth();
 
   const [entries, setEntries] = useState<GrowthJournalRecord[]>([]);
+  const [pendingOfflineEntries, setPendingOfflineEntries] = useState<OfflinePendingJournalRecord[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [firestoreError, setFirestoreError] = useState<string | null>(null);
 
   // Filters & UI state
   const [filterPlantId, setFilterPlantId] = useState<string>(initialPlantId || 'all');
   const [filterVitality, setFilterVitality] = useState<'all' | JournalVitalityStatus>('all');
+  const [viewMode, setViewMode] = useState<'list' | 'timeline'>('list');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [showComposer, setShowComposer] = useState<boolean>(false);
   const [editingEntry, setEditingEntry] = useState<GrowthJournalRecord | null>(null);
   const [focusedEntry, setFocusedEntry] = useState<GrowthJournalRecord | null>(null);
+  const [pendingFocusEntryId, setPendingFocusEntryId] = useState<string | null>(initialEntryId || null);
   const [scannedPlantBannerId, setScannedPlantBannerId] = useState<string | null>(initialPlantId || null);
   const [showQrScannerModal, setShowQrScannerModal] = useState<boolean>(false);
   const [showQrLabelModal, setShowQrLabelModal] = useState<boolean>(false);
@@ -81,6 +129,7 @@ export const GrowthJournalView: React.FC<GrowthJournalViewProps> = ({
   const [lightboxPhoto, setLightboxPhoto] = useState<{ src: string; caption: string } | null>(null);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
   const [statusNotice, setStatusNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [reminderSnoozeTick, setReminderSnoozeTick] = useState<number>(0);
 
   // Composer form fields
   const defaultPlantId = initialPlantId && plants.some(p => p.id === initialPlantId)
@@ -98,20 +147,25 @@ export const GrowthJournalView: React.FC<GrowthJournalViewProps> = ({
   const [formTags, setFormTags] = useState<string[]>([]);
   const [isCompressingPhoto, setIsCompressingPhoto] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [sttMode, setSttMode] = useState<SttEngineMode>('auto');
+  const [isParsingVoice, setIsParsingVoice] = useState<boolean>(false);
+  const [lastVoiceTranscript, setLastVoiceTranscript] = useState<string>('');
 
+  const topRef = useRef<HTMLDivElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
-  const pendingQrOpenPlantIdRef = useRef<string | null>(
-    initialPlantId && scanNonce > 0 ? initialPlantId : null
-  );
 
-  const focusPlantFromQr = (plantId: string) => {
+  const focusPlantFromQr = (plantId: string, entryId?: string) => {
     setFilterPlantId(plantId);
     setFilterVitality('all');
     setSearchQuery('');
     setFormPlantId(plantId);
     setScannedPlantBannerId(plantId);
-    pendingQrOpenPlantIdRef.current = plantId;
+    setPendingFocusEntryId(entryId || null);
+    setFocusedEntry(null);
+    window.requestAnimationFrame(() => {
+      topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
   };
 
   useEffect(() => {
@@ -119,13 +173,19 @@ export const GrowthJournalView: React.FC<GrowthJournalViewProps> = ({
       setFilterPlantId(initialPlantId);
       setFormPlantId(initialPlantId);
       setScannedPlantBannerId(initialPlantId);
+      if (initialEntryId) {
+        setPendingFocusEntryId(initialEntryId);
+      }
       if (scanNonce > 0) {
         setFilterVitality('all');
         setSearchQuery('');
-        pendingQrOpenPlantIdRef.current = initialPlantId;
+        setFocusedEntry(null);
+        window.requestAnimationFrame(() => {
+          topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
       }
     }
-  }, [initialPlantId, scanNonce]);
+  }, [initialPlantId, initialEntryId, scanNonce]);
 
   useEffect(() => {
     if (!formPlantId && plants.length > 0) {
@@ -163,6 +223,23 @@ export const GrowthJournalView: React.FC<GrowthJournalViewProps> = ({
 
     return () => unsubscribe();
   }, [authReady, user]);
+
+  // IndexedDB pending offline growth journals listener
+  useEffect(() => {
+    let active = true;
+    const loadLocalPending = async () => {
+      const list = await getLocalPendingJournals();
+      if (active) setPendingOfflineEntries(list);
+    };
+    void loadLocalPending();
+    const unsub = subscribeOutboxChanges(() => {
+      void loadLocalPending();
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
 
   const showToastNotice = (type: 'success' | 'error', text: string) => {
     setStatusNotice({ type, text });
@@ -210,22 +287,93 @@ export const GrowthJournalView: React.FC<GrowthJournalViewProps> = ({
     setShowComposer(true);
   };
 
+  const applyVoiceTranscriptToJournal = async (transcript: string) => {
+    const clean = transcript.trim();
+    if (!clean) return;
+    setLastVoiceTranscript(clean);
+    setIsParsingVoice(true);
+
+    const applyParsed = (parsed: ReturnType<typeof parseVoiceToJournalLocally>) => {
+      if (parsed.matchedPlantId && !editingEntry) {
+        setFormPlantId(parsed.matchedPlantId);
+      }
+      if (parsed.vitalityStatus) {
+        setFormVitality(parsed.vitalityStatus);
+      }
+      if (parsed.heightCm !== undefined) {
+        setFormHeight(String(parsed.heightCm));
+      }
+      if (parsed.leafCount !== undefined) {
+        setFormLeafCount(String(parsed.leafCount));
+      }
+      if (parsed.soilMoisturePercent !== undefined) {
+        setFormMoisture(String(parsed.soilMoisturePercent));
+      }
+      if (parsed.tags && parsed.tags.length > 0) {
+        setFormTags(prev => Array.from(new Set([...prev, ...parsed.tags])).slice(0, 6));
+      }
+      setFormNotes(prev => (prev.trim() ? `${prev.trim()}\n${parsed.notes}` : parsed.notes));
+      if (parsed.observations) {
+        setFormObservations(prev =>
+          prev.trim() ? `${prev.trim()}\n${parsed.observations}` : parsed.observations || ''
+        );
+      }
+    };
+
+    try {
+      if (!isOffline) {
+        const res = await fetch('/api/gemini/voice-journal-parse', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            transcript: clean,
+            plants: plants.map(p => ({ id: p.id, name: p.name })),
+            language,
+          }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          applyParsed({ ...data, engineUsed: 'gemini' });
+          showToastNotice('success', t('journalVoiceAppliedToast'));
+          return;
+        }
+      }
+      const localParsed = parseVoiceToJournalLocally(clean, plants, language);
+      applyParsed(localParsed);
+      showToastNotice('success', t('journalVoiceAppliedToast'));
+    } catch {
+      const localParsed = parseVoiceToJournalLocally(clean, plants, language);
+      applyParsed(localParsed);
+      showToastNotice('success', t('journalVoiceAppliedToast'));
+    } finally {
+      setIsParsingVoice(false);
+    }
+  };
+
+  const {
+    isListening: isVoiceListening,
+    isTranscribingAudio: isVoiceTranscribing,
+    interimText: voiceInterimText,
+    toggleListening: toggleJournalVoice,
+  } = useHybridSpeechToText({
+    language,
+    preferredMode: sttMode,
+    onFinalTranscript: text => {
+      void applyVoiceTranscriptToJournal(text);
+    },
+    onErrorNotice: msg => {
+      showToastNotice('error', msg);
+    },
+  });
+
   const openNewComposer = () => openComposerForPlant();
 
-  // Open latest entry (or composer if none yet) automatically when arriving via a QR scan
-  useEffect(() => {
-    if (!authReady || !user || isLoading) return;
-    const pendingPlantId = pendingQrOpenPlantIdRef.current;
-    if (!pendingPlantId) return;
-
-    pendingQrOpenPlantIdRef.current = null;
-    const latestMatch = entries.find(e => e.plantId === pendingPlantId);
-    if (latestMatch) {
-      setFocusedEntry(latestMatch);
-    } else {
-      openComposerForPlant(pendingPlantId);
-    }
-  }, [authReady, user, isLoading, entries, filterPlantId]);
+  const openVoiceJournalComposer = () => {
+    openComposerForPlant();
+    window.setTimeout(() => {
+      toggleJournalVoice();
+    }, 150);
+  };
 
   const openEditComposer = (entry: GrowthJournalRecord) => {
     setEditingEntry(entry);
@@ -276,10 +424,6 @@ export const GrowthJournalView: React.FC<GrowthJournalViewProps> = ({
 
   const handleSubmitEntry = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) {
-      await signInWithGoogle();
-      return;
-    }
 
     const trimmedNotes = formNotes.trim();
     if (!trimmedNotes) {
@@ -305,7 +449,80 @@ export const GrowthJournalView: React.FC<GrowthJournalViewProps> = ({
         ? Math.max(0, Math.min(100, Math.round(Number(formMoisture))))
         : undefined;
 
+    if (!user) {
+      if (!editingEntry && selectedPlant) {
+        addGrowthEntry(selectedPlant.id, {
+          date: new Date(`${formDate}T12:00:00`).toISOString(),
+          heightCm:
+            parsedHeight ??
+            (selectedPlant.growthHistory[selectedPlant.growthHistory.length - 1]?.heightCm || 30),
+          leafCount:
+            parsedLeafCount ??
+            (selectedPlant.growthHistory[selectedPlant.growthHistory.length - 1]?.leafCount || 12),
+          healthScore:
+            formVitality === 'thriving' || formVitality === 'flowering'
+              ? 96
+              : formVitality === 'steady'
+              ? 88
+              : 70,
+          photoUrl: formPhoto || undefined,
+          notes: trimmedNotes.slice(0, 200),
+        });
+        setShowComposer(false);
+        setEditingEntry(null);
+        showToastNotice('success', t('journalSaveBtn'));
+        return;
+      }
+      await signInWithGoogle();
+      return;
+    }
+
     const weatherSnapshot = `${weather.city.split('/')[0].trim()} · ${weather.temp}°C · ${weather.humidity}%`;
+    const newEntryPayload = {
+      plantId: targetPlantId,
+      plantName,
+      entryDate: formDate,
+      notes: trimmedNotes,
+      observations: formObservations.trim() || undefined,
+      vitalityStatus: formVitality,
+      weatherSnapshot,
+      heightCm: parsedHeight,
+      leafCount: parsedLeafCount,
+      soilMoisturePercent: parsedMoisture,
+      photoDataUrl: formPhoto || undefined,
+      tags: formTags,
+    };
+
+    const persistOfflineAndMirror = async () => {
+      await saveLocalPendingJournal(user?.uid || 'local_offline', newEntryPayload);
+      const updatedPending = await getLocalPendingJournals();
+      setPendingOfflineEntries(updatedPending);
+
+      if (selectedPlant) {
+        addGrowthEntry(selectedPlant.id, {
+          date: new Date(`${formDate}T12:00:00`).toISOString(),
+          heightCm:
+            parsedHeight ??
+            (selectedPlant.growthHistory[selectedPlant.growthHistory.length - 1]?.heightCm || 30),
+          leafCount:
+            parsedLeafCount ??
+            (selectedPlant.growthHistory[selectedPlant.growthHistory.length - 1]?.leafCount || 12),
+          healthScore:
+            formVitality === 'thriving' || formVitality === 'flowering'
+              ? 96
+              : formVitality === 'steady'
+              ? 88
+              : 70,
+          photoUrl: formPhoto || undefined,
+          notes: trimmedNotes.slice(0, 200),
+        });
+      }
+    };
+
+    if (!user && editingEntry) {
+      await signInWithGoogle();
+      return;
+    }
 
     setIsSubmitting(true);
     try {
@@ -323,39 +540,42 @@ export const GrowthJournalView: React.FC<GrowthJournalViewProps> = ({
           tags: formTags,
         });
         showToastNotice('success', t('journalUpdateBtn'));
+      } else if (!user || isOffline) {
+        await persistOfflineAndMirror();
+        showToastNotice('success', t('journalSavedOfflineQueued'));
       } else {
-        await createGrowthJournalEntry(user, {
-          plantId: targetPlantId,
-          plantName,
-          entryDate: formDate,
-          notes: trimmedNotes,
-          observations: formObservations.trim() || undefined,
-          vitalityStatus: formVitality,
-          weatherSnapshot,
-          heightCm: parsedHeight,
-          leafCount: parsedLeafCount,
-          soilMoisturePercent: parsedMoisture,
-          photoDataUrl: formPhoto || undefined,
-          tags: formTags,
-        });
+        try {
+          await createGrowthJournalEntry(user, newEntryPayload);
 
-        // Mirror metric snapshot into My Garden timeline when matching plant exists
-        if (selectedPlant) {
-          addGrowthEntry(selectedPlant.id, {
-            date: new Date(`${formDate}T12:00:00`).toISOString(),
-            heightCm: parsedHeight ?? (selectedPlant.growthHistory[selectedPlant.growthHistory.length - 1]?.heightCm || 30),
-            leafCount: parsedLeafCount ?? (selectedPlant.growthHistory[selectedPlant.growthHistory.length - 1]?.leafCount || 12),
-            healthScore:
-              formVitality === 'thriving' || formVitality === 'flowering'
-                ? 96
-                : formVitality === 'steady'
-                ? 88
-                : 70,
-            photoUrl: formPhoto || undefined,
-            notes: trimmedNotes.slice(0, 200),
-          });
+          // Mirror metric snapshot into My Garden timeline when matching plant exists
+          if (selectedPlant) {
+            addGrowthEntry(selectedPlant.id, {
+              date: new Date(`${formDate}T12:00:00`).toISOString(),
+              heightCm:
+                parsedHeight ??
+                (selectedPlant.growthHistory[selectedPlant.growthHistory.length - 1]?.heightCm || 30),
+              leafCount:
+                parsedLeafCount ??
+                (selectedPlant.growthHistory[selectedPlant.growthHistory.length - 1]?.leafCount || 12),
+              healthScore:
+                formVitality === 'thriving' || formVitality === 'flowering'
+                  ? 96
+                  : formVitality === 'steady'
+                  ? 88
+                  : 70,
+              photoUrl: formPhoto || undefined,
+              notes: trimmedNotes.slice(0, 200),
+            });
+          }
+          showToastNotice('success', t('journalSaveBtn'));
+        } catch (cloudErr: any) {
+          const cloudMsg = String(cloudErr?.message || '').toLowerCase();
+          if (cloudMsg.includes('quota') || cloudMsg.includes('permission')) {
+            throw cloudErr;
+          }
+          await persistOfflineAndMirror();
+          showToastNotice('success', t('journalSavedOfflineQueued'));
         }
-        showToastNotice('success', t('journalSaveBtn'));
       }
 
       setShowComposer(false);
@@ -372,19 +592,95 @@ export const GrowthJournalView: React.FC<GrowthJournalViewProps> = ({
     }
   };
 
-  const handleDeleteEntry = async (entryId: string) => {
+  const handleDeleteEntry = async (entryId: string, source: MergedJournalRecord['source'] = 'cloud') => {
     try {
-      await deleteGrowthJournalEntry(entryId);
+      if (source === 'offline_pending') {
+        await removeLocalPendingJournal(entryId);
+        setPendingOfflineEntries(await getLocalPendingJournals());
+      } else {
+        await deleteGrowthJournalEntry(entryId);
+      }
       setConfirmDeleteId(null);
       showToastNotice('success', t('journalDeleteAction'));
     } catch {
-      showToastNotice('error', 'Could not delete journal entry from Firestore.');
+      showToastNotice('error', 'Could not delete journal entry.');
     }
   };
 
+  const mergedEntries = useMemo<MergedJournalRecord[]>(() => {
+    const cloudEntries: MergedJournalRecord[] = entries.map(item => ({
+      ...item,
+      source: 'cloud',
+    }));
+
+    const pendingOfflineMapped: MergedJournalRecord[] = pendingOfflineEntries
+      .filter(
+        p =>
+          !cloudEntries.some(
+            c =>
+              c.plantId === p.plantId &&
+              c.entryDate === p.entryDate &&
+              c.notes.trim().slice(0, 120) === p.notes.trim().slice(0, 120)
+          )
+      )
+      .map(p => ({
+        ...p,
+        source: 'offline_pending',
+      }));
+
+    const localEntries: MergedJournalRecord[] = [];
+    for (const plant of plants) {
+      for (const g of plant.growthHistory || []) {
+        const entryDate = g.date ? String(g.date).slice(0, 10) : getTodayLocalDate();
+        const rawNotes = (g.notes || '').trim();
+        const isDuplicate = [...cloudEntries, ...pendingOfflineMapped].some(
+          c =>
+            c.plantId === plant.id &&
+            c.entryDate === entryDate &&
+            (rawNotes === '' ||
+              c.notes.trim().slice(0, 160) === rawNotes.slice(0, 160))
+        );
+        if (isDuplicate) continue;
+
+        const vitalityStatus: JournalVitalityStatus =
+          g.healthScore >= 92
+            ? 'thriving'
+            : g.healthScore >= 80
+            ? 'steady'
+            : 'needs_care';
+
+        const parsedTime = Date.parse(g.date);
+        const createdAtMs = Number.isFinite(parsedTime) ? parsedTime : 0;
+
+        localEntries.push({
+          id: `garden:${plant.id}:${g.id}`,
+          ownerId: user?.uid || 'local',
+          plantId: plant.id,
+          plantName: plant.name,
+          entryDate,
+          notes: rawNotes || `${plant.name} · ${g.heightCm} cm`,
+          vitalityStatus,
+          heightCm: g.heightCm,
+          leafCount: g.leafCount,
+          soilMoisturePercent: plant.soilMoisturePercent,
+          photoDataUrl: g.photoUrl,
+          createdAtMs,
+          updatedAtMs: createdAtMs,
+          source: 'garden',
+        });
+      }
+    }
+
+    return [...pendingOfflineMapped, ...cloudEntries, ...localEntries].sort((a, b) => {
+      const dateCmp = b.entryDate.localeCompare(a.entryDate);
+      if (dateCmp !== 0) return dateCmp;
+      return b.createdAtMs - a.createdAtMs;
+    });
+  }, [entries, pendingOfflineEntries, plants, user?.uid]);
+
   const filteredEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return entries.filter(entry => {
+    return mergedEntries.filter(entry => {
       if (filterPlantId !== 'all' && entry.plantId !== filterPlantId) return false;
       if (filterVitality !== 'all' && entry.vitalityStatus !== filterVitality) return false;
       if (q) {
@@ -398,26 +694,83 @@ export const GrowthJournalView: React.FC<GrowthJournalViewProps> = ({
           .toLowerCase();
         if (!haystack.includes(q)) return false;
       }
-      return true;
+    return true;
     });
-  }, [entries, filterPlantId, filterVitality, searchQuery]);
+  }, [mergedEntries, filterPlantId, filterVitality, searchQuery]);
+
+  // Persist merged journal snapshot so AppContext background push scheduler can evaluate across tabs
+  useEffect(() => {
+    saveJournalReminderSnapshot(mergedEntries);
+  }, [mergedEntries]);
+
+  const smartReminders = useMemo(() => {
+    const scopedPlants =
+      filterPlantId !== 'all' ? plants.filter(p => p.id === filterPlantId) : plants;
+    return evaluateJournalSmartReminders({
+      entries: mergedEntries,
+      plants: scopedPlants,
+      weather,
+      language,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mergedEntries, plants, filterPlantId, weather, language, reminderSnoozeTick]);
+
+  // Auto-open specific log entry when linked via QR entryId
+  useEffect(() => {
+    if (!pendingFocusEntryId) return;
+    const matched = mergedEntries.find(
+      e =>
+        e.id === pendingFocusEntryId ||
+        (filterPlantId !== 'all' && e.plantId === filterPlantId && e.id.endsWith(pendingFocusEntryId))
+    );
+    if (matched) {
+      setFocusedEntry(matched);
+      setPendingFocusEntryId(null);
+    }
+  }, [mergedEntries, pendingFocusEntryId, filterPlantId]);
+
+  // Close focused entry or lightbox on Escape
+  useEffect(() => {
+    if (!focusedEntry && !lightboxPhoto) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (lightboxPhoto) {
+          setLightboxPhoto(null);
+        } else if (focusedEntry) {
+          setFocusedEntry(null);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [focusedEntry, lightboxPhoto]);
+
+  const handleCopyEntryQrLink = async (plantId: string, entryId?: string) => {
+    const url = buildPlantJournalQrUrl(plantId, entryId);
+    try {
+      await navigator.clipboard.writeText(url);
+      showToastNotice('success', t('qrEntryLinkCopied'));
+    } catch {
+      showToastNotice('success', url);
+    }
+  };
 
   const metrics = useMemo(() => {
-    const photosCount = entries.filter(e => Boolean(e.photoDataUrl)).length;
-    const uniquePlants = new Set(entries.map(e => e.plantId)).size;
-    const latestDate = entries[0]?.entryDate
-      ? new Date(`${entries[0].entryDate}T12:00:00`).toLocaleDateString(localeTag, {
+    const photosCount = mergedEntries.filter(e => Boolean(e.photoDataUrl)).length;
+    const uniquePlants = new Set(mergedEntries.map(e => e.plantId)).size;
+    const latestDate = mergedEntries[0]?.entryDate
+      ? new Date(`${mergedEntries[0].entryDate}T12:00:00`).toLocaleDateString(localeTag, {
           day: '2-digit',
           month: '2-digit',
         })
       : '—';
     return {
-      total: entries.length,
+      total: mergedEntries.length,
       photosCount,
       uniquePlants,
       latestDate,
     };
-  }, [entries, localeTag]);
+  }, [mergedEntries, localeTag]);
 
   const formatEntryDate = (isoDate: string) => {
     try {
@@ -433,7 +786,7 @@ export const GrowthJournalView: React.FC<GrowthJournalViewProps> = ({
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+    <div ref={topRef} className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
       {/* Page Header Row */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-zinc-200 dark:border-zinc-800">
         <div className="space-y-1 max-w-2xl">
@@ -466,26 +819,35 @@ export const GrowthJournalView: React.FC<GrowthJournalViewProps> = ({
             </button>
           )}
 
-          {user ? (
-            <button
-              type="button"
-              onClick={openNewComposer}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-4 h-4 shrink-0" />
-              <span>{t('journalNewEntryBtn')}</span>
-            </button>
-          ) : (
+          <button
+            type="button"
+            onClick={openVoiceJournalComposer}
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 text-sm font-semibold hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Mic className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span>{t('journalVoiceEntryBtn')}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={openNewComposer}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4 shrink-0" />
+            <span>{t('journalNewEntryBtn')}</span>
+          </button>
+
+          {!user && !isOffline && (
             <button
               type="button"
               onClick={signInWithGoogle}
               disabled={isSigningIn}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+              className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-100 text-sm font-semibold hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
             >
               {isSigningIn ? (
                 <Loader2 className="w-4 h-4 animate-spin shrink-0" />
               ) : (
-                <LogIn className="w-4 h-4 shrink-0" />
+                <LogIn className="w-4 h-4 text-emerald-600 shrink-0" />
               )}
               <span>{t('journalSignInBtn')}</span>
             </button>
@@ -493,40 +855,107 @@ export const GrowthJournalView: React.FC<GrowthJournalViewProps> = ({
         </div>
       </div>
 
-      {/* Scanned QR Plant Banner */}
+      {/* Scanned QR Plant Summary Card */}
       {scannedPlantBannerId && (() => {
         const scannedPlant = plants.find(p => p.id === scannedPlantBannerId);
-        const latestScannedEntry = entries.find(e => e.plantId === scannedPlantBannerId);
+        const plantLogs = mergedEntries.filter(e => e.plantId === scannedPlantBannerId);
+        const latestScannedEntry = plantLogs[0];
         const displayName = scannedPlant?.name || latestScannedEntry?.plantName || scannedPlantBannerId;
+        const bannerImageKey = `banner:${scannedPlantBannerId}`;
+        const hasBannerPhoto = Boolean(scannedPlant?.imageUrl) && !brokenImages[bannerImageKey];
+
         return (
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3.5 rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="p-2 rounded-xl bg-emerald-100 dark:bg-emerald-900/70 text-emerald-700 dark:text-emerald-300 shrink-0">
-                <QrCode className="w-4 h-4" />
+          <div className="bg-white dark:bg-zinc-900 border border-emerald-300 dark:border-emerald-800 rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+              {hasBannerPhoto ? (
+                <img
+                  src={scannedPlant!.imageUrl}
+                  alt={displayName}
+                  referrerPolicy="no-referrer"
+                  onError={() =>
+                    setBrokenImages(prev => ({ ...prev, [bannerImageKey]: true }))
+                  }
+                  className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl object-cover border border-zinc-200 dark:border-zinc-700 shrink-0 bg-zinc-100 dark:bg-zinc-800"
+                />
+              ) : (
+                <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                  <Sprout className="w-6 h-6" />
+                </div>
+              )}
+
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span className="text-sm sm:text-base font-extrabold text-zinc-900 dark:text-zinc-50 truncate">
+                    {t('qrBannerScannedTitle', { name: displayName })}
+                  </span>
+                  <span className="text-xs font-mono text-zinc-500 dark:text-zinc-400 tabular-nums">
+                    #{scannedPlantBannerId}
+                  </span>
+                </div>
+
+                {scannedPlant && (
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-zinc-600 dark:text-zinc-400">
+                    {scannedPlant.scientificName && (
+                      <span className="italic">{scannedPlant.scientificName}</span>
+                    )}
+                    {scannedPlant.location && (
+                      <>
+                        {scannedPlant.scientificName && <span aria-hidden="true">·</span>}
+                        <span>{scannedPlant.location}</span>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                    {t('qrBannerLogsLoaded', { count: String(plantLogs.length) })}
+                  </span>
+                  {scannedPlant && (
+                    <>
+                      <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-700">·</span>
+                      <span className="text-zinc-600 dark:text-zinc-300 tabular-nums">
+                        {t('qrHealthLabel')}: {scannedPlant.healthScore}%
+                      </span>
+                      {scannedPlant.soilMoisturePercent !== undefined && (
+                        <>
+                          <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-700">·</span>
+                          <span className="text-zinc-600 dark:text-zinc-300 tabular-nums">
+                            {t('qrMoistureLabel')}: {scannedPlant.soilMoisturePercent}%
+                          </span>
+                        </>
+                      )}
+                    </>
+                  )}
+                </div>
               </div>
-              <span className="text-sm font-bold text-emerald-950 dark:text-emerald-100 truncate">
-                {t('qrBannerScannedTitle', { name: displayName })}
-              </span>
             </div>
+
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               {latestScannedEntry && (
                 <button
                   type="button"
                   onClick={() => setFocusedEntry(latestScannedEntry)}
-                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors cursor-pointer"
                 >
                   {t('qrBannerOpenLatestBtn')}
                 </button>
               )}
-              {user && (
-                <button
-                  type="button"
-                  onClick={() => openComposerForPlant(scannedPlantBannerId)}
-                  className="px-3 py-1.5 rounded-lg border border-emerald-600 text-emerald-800 dark:text-emerald-200 text-xs font-semibold hover:bg-emerald-100/70 dark:hover:bg-emerald-900/50 cursor-pointer"
-                >
-                  {t('qrBannerLogTodayBtn')}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => openComposerForPlant(scannedPlantBannerId)}
+                className="px-3.5 py-2 rounded-xl border border-emerald-600 dark:border-emerald-500 text-emerald-700 dark:text-emerald-300 text-xs font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-950/50 transition-colors cursor-pointer"
+              >
+                {t('qrBannerLogTodayBtn')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowQrScannerModal(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 text-xs font-semibold hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+              >
+                <ScanLine className="w-3.5 h-3.5" />
+                <span>{t('qrBannerScanAnotherBtn')}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -534,7 +963,7 @@ export const GrowthJournalView: React.FC<GrowthJournalViewProps> = ({
                   setFilterPlantId('all');
                   onClearInitialPlantId?.();
                 }}
-                className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                className="px-2.5 py-2 rounded-xl text-xs font-medium text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
               >
                 {t('qrBannerShowAllBtn')}
               </button>
@@ -568,6 +997,28 @@ export const GrowthJournalView: React.FC<GrowthJournalViewProps> = ({
       {firestoreError && (
         <div className="px-4 py-3 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs sm:text-sm text-amber-900 dark:text-amber-200">
           {firestoreError}
+        </div>
+      )}
+
+      {pendingOfflineEntries.length > 0 && (
+        <div className="px-4 py-3 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs sm:text-sm text-amber-900 dark:text-amber-200">
+          <div className="flex items-center gap-2 font-medium">
+            <CloudOff className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+            <span>
+              {t('journalPendingQueueBanner', { count: String(pendingOfflineEntries.length) })}
+            </span>
+          </div>
+          {!isOffline && user && (
+            <button
+              type="button"
+              onClick={() => void syncOfflineOutboxNow()}
+              disabled={isSyncingOutbox}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold cursor-pointer shrink-0 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOutbox ? 'animate-spin' : ''}`} />
+              <span>{t('offlineSyncNowBtn')}</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -607,14 +1058,28 @@ export const GrowthJournalView: React.FC<GrowthJournalViewProps> = ({
         </div>
       </div>
 
-      {/* Sign-in Prompt when unauthenticated */}
+      {/* Journal-Based Smart Reminders & Push Notifications */}
+      <JournalSmartRemindersPanel
+        reminders={smartReminders}
+        onWaterPlant={waterPlant}
+        onFertilizePlant={fertilizePlant}
+        onOpenComposer={plantId => openComposerForPlant(plantId)}
+        onSnoozeReminder={remId => {
+          snoozeJournalReminder(remId, 24);
+          setReminderSnoozeTick(prev => prev + 1);
+          showToastNotice('success', t('journalReminderSnoozedToast'));
+        }}
+        onNotifyStatus={(type, text) => showToastNotice(type, text)}
+      />
+
+      {/* Compact Cloud Sync Banner when unauthenticated */}
       {!user && authReady && (
-        <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
-          <div className="space-y-1.5 max-w-2xl">
-            <h2 className="text-lg font-bold text-zinc-900 dark:text-zinc-50">
+        <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1 max-w-2xl">
+            <h2 className="text-sm sm:text-base font-bold text-zinc-900 dark:text-zinc-50">
               {t('journalSignInTitle')}
             </h2>
-            <p className="text-sm text-zinc-600 dark:text-zinc-400">
+            <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400">
               {t('journalSignInDesc')}
             </p>
           </div>
@@ -622,7 +1087,7 @@ export const GrowthJournalView: React.FC<GrowthJournalViewProps> = ({
             type="button"
             onClick={signInWithGoogle}
             disabled={isSigningIn}
-            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
           >
             {isSigningIn ? (
               <Loader2 className="w-4 h-4 animate-spin" />
@@ -634,46 +1099,50 @@ export const GrowthJournalView: React.FC<GrowthJournalViewProps> = ({
         </div>
       )}
 
-      {/* Filter & Search Toolbar */}
-      {user && (
-        <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-4 space-y-3">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            {/* Search & Plant Selector */}
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 flex-1">
-              <div className="relative flex-1 min-w-0">
-                <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={e => setSearchQuery(e.target.value)}
-                  placeholder={t('journalSearchPlaceholder')}
-                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-              </div>
-
-              <div className="flex items-center gap-2">
-                <select
-                  aria-label={t('journalFilterPlantLabel')}
-                  value={filterPlantId}
-                  onChange={e => {
-                    setFilterPlantId(e.target.value);
-                    if (e.target.value === 'all') {
-                      onClearInitialPlantId?.();
-                    }
-                  }}
-                  className="px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-sm font-medium text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                >
-                  <option value="all">{t('journalAllPlants')}</option>
-                  {plants.map(p => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+      {/* Filter & Search Toolbar (Always visible for instant QR & local filtering) */}
+      <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-4 space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          {/* Search & Plant Selector */}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 flex-1">
+            <div className="relative flex-1 min-w-0">
+              <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                placeholder={t('journalSearchPlaceholder')}
+                className="w-full pl-9 pr-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
             </div>
 
-            {/* Segmented Vitality Filter Controls */}
+            <div className="flex items-center gap-2">
+              <select
+                aria-label={t('journalFilterPlantLabel')}
+                value={filterPlantId}
+                onChange={e => {
+                  const nextId = e.target.value;
+                  setFilterPlantId(nextId);
+                  if (nextId === 'all') {
+                    setScannedPlantBannerId(null);
+                    onClearInitialPlantId?.();
+                  } else {
+                    setScannedPlantBannerId(nextId);
+                  }
+                }}
+                className="px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-sm font-medium text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              >
+                <option value="all">{t('journalAllPlants')}</option>
+                {plants.map(p => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Segmented Vitality Filter Controls + View Mode Switcher */}
+          <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1 p-1 bg-zinc-100 dark:bg-zinc-800 rounded-xl overflow-x-auto no-scrollbar">
               {(
                 [
@@ -698,9 +1167,42 @@ export const GrowthJournalView: React.FC<GrowthJournalViewProps> = ({
                 </button>
               ))}
             </div>
+
+            <div
+              role="group"
+              aria-label={t('journalViewModeTimeline')}
+              className="flex items-center gap-1 p-1 bg-zinc-100 dark:bg-zinc-800 rounded-xl shrink-0"
+            >
+              <button
+                type="button"
+                onClick={() => setViewMode('list')}
+                aria-pressed={viewMode === 'list'}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  viewMode === 'list'
+                    ? 'bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-50 shadow-xs'
+                    : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                }`}
+              >
+                <LayoutList className="w-3.5 h-3.5" />
+                <span>{t('journalViewModeList')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('timeline')}
+                aria-pressed={viewMode === 'timeline'}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  viewMode === 'timeline'
+                    ? 'bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-50 shadow-xs'
+                    : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                }`}
+              >
+                <GitCommitHorizontal className="w-3.5 h-3.5" />
+                <span>{t('journalViewModeTimeline')}</span>
+              </button>
+            </div>
           </div>
         </div>
-      )}
+      </div>
 
       {/* Composer Modal / Drawer */}
       {showComposer && (
@@ -724,6 +1226,85 @@ export const GrowthJournalView: React.FC<GrowthJournalViewProps> = ({
             </div>
 
             <form onSubmit={handleSubmitEntry} className="p-5 space-y-5">
+              {/* Hands-Free Voice-to-Journal Dictation Bar */}
+              <div className="p-4 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2 text-xs font-bold text-emerald-900 dark:text-emerald-200">
+                    <Mic className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span>{t('journalVoiceEntryBtn')}</span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center p-0.5 rounded-lg bg-white dark:bg-zinc-900 border border-emerald-200 dark:border-zinc-700 text-[11px] font-semibold">
+                      <button
+                        type="button"
+                        onClick={() => setSttMode('auto')}
+                        className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                          sttMode === 'auto'
+                            ? 'bg-emerald-600 text-white'
+                            : 'text-zinc-600 dark:text-zinc-400'
+                        }`}
+                      >
+                        {t('journalVoiceModeAuto')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSttMode('gemini')}
+                        className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                          sttMode === 'gemini'
+                            ? 'bg-emerald-600 text-white'
+                            : 'text-zinc-600 dark:text-zinc-400'
+                        }`}
+                      >
+                        {t('journalVoiceModeGemini')}
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={toggleJournalVoice}
+                      disabled={isVoiceTranscribing || isParsingVoice}
+                      className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60 ${
+                        isVoiceListening
+                          ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                          : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                      }`}
+                    >
+                      {isVoiceListening ? (
+                        <>
+                          <MicOff className="w-3.5 h-3.5" />
+                          <span>{t('journalVoiceStopLabel')}</span>
+                        </>
+                      ) : isVoiceTranscribing || isParsingVoice ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>{t('journalVoiceParsing')}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Mic className="w-3.5 h-3.5" />
+                          <span>{t('journalVoiceDictateLabel')}</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {voiceInterimText ? (
+                  <p className="text-xs font-medium text-emerald-900 dark:text-emerald-100 bg-white dark:bg-zinc-900 px-3 py-2 rounded-xl border border-emerald-200 dark:border-emerald-800">
+                    “{voiceInterimText}”
+                  </p>
+                ) : lastVoiceTranscript ? (
+                  <p className="text-[11px] text-zinc-700 dark:text-zinc-300">
+                    <strong>Transcript:</strong> “{lastVoiceTranscript}”
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-emerald-800/80 dark:text-emerald-300/80">
+                    {t('journalVoiceHint')}
+                  </p>
+                )}
+              </div>
+
               {/* Plant & Observation Date */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
@@ -996,24 +1577,23 @@ export const GrowthJournalView: React.FC<GrowthJournalViewProps> = ({
         </div>
       )}
 
-      {/* Loading Skeletons */}
+      {/* Loading State */}
       {user && isLoading && (
         <div className="space-y-4">
-          {[1, 2, 3].map(i => (
+          {[1, 2].map(i => (
             <div
               key={i}
-              className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-5 animate-pulse space-y-3"
+              className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-5 flex items-center gap-3 text-sm text-zinc-500 dark:text-zinc-400"
             >
-              <div className="h-4 bg-zinc-200 dark:bg-zinc-800 rounded w-1/3" />
-              <div className="h-3 bg-zinc-200 dark:bg-zinc-800 rounded w-3/4" />
-              <div className="h-3 bg-zinc-200 dark:bg-zinc-800 rounded w-1/2" />
+              <Loader2 className="w-4 h-4 animate-spin text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span>{t('weatherSyncingBtn')}</span>
             </div>
           ))}
         </div>
       )}
 
       {/* Empty State */}
-      {user && !isLoading && filteredEntries.length === 0 && (
+      {!(user && isLoading) && filteredEntries.length === 0 && (
         <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-8 sm:p-12 text-center space-y-4">
           <div className="w-12 h-12 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto">
             <Sprout className="w-6 h-6" />
@@ -1026,19 +1606,43 @@ export const GrowthJournalView: React.FC<GrowthJournalViewProps> = ({
               {t('journalEmptyDesc')}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={openNewComposer}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition-colors cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>{t('journalEmptyCta')}</span>
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={openNewComposer}
+              className="min-h-[40px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              <span>{t('journalEmptyCta')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowQrScannerModal(true)}
+              className="min-h-[40px] inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-100 text-sm font-semibold hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <ScanLine className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              <span>{t('qrScanBtn')}</span>
+            </button>
+          </div>
         </div>
       )}
 
-      {/* Journal Entries Timeline */}
-      {user && !isLoading && filteredEntries.length > 0 && (
+      {/* Journal Entries: Botanical Timeline View or Feed View */}
+      {!(user && isLoading) && filteredEntries.length > 0 && viewMode === 'timeline' && (
+        <GrowthTimelinePanel
+          entries={filteredEntries}
+          plants={plants}
+          vitalityLabels={vitalityLabels}
+          brokenImages={brokenImages}
+          onImageError={entryId =>
+            setBrokenImages(prev => ({ ...prev, [entryId]: true }))
+          }
+          onSelectEntry={entry => setFocusedEntry(entry)}
+          onOpenLightbox={(src, caption) => setLightboxPhoto({ src, caption })}
+        />
+      )}
+
+      {!(user && isLoading) && filteredEntries.length > 0 && viewMode === 'list' && (
         <div className="space-y-4">
           {filteredEntries.map(entry => {
             const matchedPlant = plants.find(p => p.id === entry.plantId);
@@ -1100,6 +1704,14 @@ export const GrowthJournalView: React.FC<GrowthJournalViewProps> = ({
                           <span className={`font-semibold ${vitalityColorClasses[entry.vitalityStatus]}`}>
                             {vitalityLabels[entry.vitalityStatus]}
                           </span>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            {entry.source === 'cloud'
+                              ? t('qrCloudRecordLabel')
+                              : entry.source === 'offline_pending'
+                              ? t('journalPendingSyncLabel')
+                              : t('qrLocalRecordLabel')}
+                          </span>
                           {entry.weatherSnapshot && (
                             <>
                               <span aria-hidden="true">·</span>
@@ -1109,43 +1721,58 @@ export const GrowthJournalView: React.FC<GrowthJournalViewProps> = ({
                         </div>
                       </div>
 
-                      {/* Edit & Delete Actions */}
+                      {/* Quick Link, Edit & Delete Actions */}
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
-                          onClick={() => openEditComposer(entry)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer whitespace-nowrap"
+                          onClick={() => void handleCopyEntryQrLink(entry.plantId, entry.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer whitespace-nowrap shrink-0"
                         >
-                          <Edit3 className="w-3.5 h-3.5" />
-                          <span>{t('journalEditAction')}</span>
+                          <Link2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                          <span>{t('qrCopyEntryLinkBtn')}</span>
                         </button>
 
-                        {confirmDeleteId === entry.id ? (
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteEntry(entry.id)}
-                              className="px-2.5 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700 cursor-pointer whitespace-nowrap"
-                            >
-                              {t('journalConfirmDelete')}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(null)}
-                              className="px-2 py-1.5 rounded-lg text-xs font-medium text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
-                            >
-                              {t('cancel')}
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteId(entry.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer whitespace-nowrap"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>{t('journalDeleteAction')}</span>
-                          </button>
+                        {(entry.source === 'cloud' || entry.source === 'offline_pending') && (
+                          <>
+                            {entry.source === 'cloud' && (
+                              <button
+                                type="button"
+                                onClick={() => openEditComposer(entry)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer whitespace-nowrap shrink-0"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                                <span>{t('journalEditAction')}</span>
+                              </button>
+                            )}
+
+                            {confirmDeleteId === entry.id ? (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteEntry(entry.id, entry.source)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700 cursor-pointer whitespace-nowrap"
+                                >
+                                  {t('journalConfirmDelete')}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="px-2 py-1.5 rounded-lg text-xs font-medium text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                                >
+                                  {t('cancel')}
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(entry.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer whitespace-nowrap shrink-0"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>{t('journalDeleteAction')}</span>
+                              </button>
+                            )}
+                          </>
                         )}
                       </div>
                     </div>
@@ -1298,19 +1925,29 @@ export const GrowthJournalView: React.FC<GrowthJournalViewProps> = ({
             </div>
 
             <div className="px-5 py-3.5 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    const target = focusedEntry;
-                    setFocusedEntry(null);
-                    openEditComposer(target);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-zinc-300 dark:border-zinc-700 text-xs font-bold text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                  onClick={() => void handleCopyEntryQrLink(focusedEntry.plantId, focusedEntry.id)}
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-zinc-300 dark:border-zinc-700 text-xs font-bold text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <Edit3 className="w-3.5 h-3.5" />
-                  <span>{t('journalEditAction')}</span>
+                  <Link2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  <span>{t('qrCopyEntryLinkBtn')}</span>
                 </button>
+                {focusedEntry.id.startsWith('garden:') ? null : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = focusedEntry;
+                      setFocusedEntry(null);
+                      openEditComposer(target);
+                    }}
+                    className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-zinc-300 dark:border-zinc-700 text-xs font-bold text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>{t('journalEditAction')}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -1318,7 +1955,7 @@ export const GrowthJournalView: React.FC<GrowthJournalViewProps> = ({
                     setFocusedEntry(null);
                     openComposerForPlant(pid);
                   }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>{t('qrBannerLogTodayBtn')}</span>
@@ -1327,7 +1964,7 @@ export const GrowthJournalView: React.FC<GrowthJournalViewProps> = ({
               <button
                 type="button"
                 onClick={() => setFocusedEntry(null)}
-                className="px-3.5 py-2 rounded-xl text-xs font-semibold text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/70 dark:hover:bg-zinc-800 cursor-pointer"
+                className="min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-semibold text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/70 dark:hover:bg-zinc-800 cursor-pointer whitespace-nowrap shrink-0"
               >
                 {t('close')}
               </button>
@@ -1379,9 +2016,9 @@ export const GrowthJournalView: React.FC<GrowthJournalViewProps> = ({
       {showQrScannerModal && (
         <QrPlantScannerModal
           onClose={() => setShowQrScannerModal(false)}
-          onScanSuccess={(plantId) => {
+          onScanSuccess={(plantId, entryId) => {
             setShowQrScannerModal(false);
-            focusPlantFromQr(plantId);
+            focusPlantFromQr(plantId, entryId);
           }}
         />
       )}

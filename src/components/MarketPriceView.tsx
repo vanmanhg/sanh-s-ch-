@@ -9,7 +9,6 @@ import {
   computeMovingAverage
 } from '../data/marketPricesData';
 import { D3PriceSparkline } from './D3PriceSparkline';
-import { Language } from '../types';
 import {
   Bell,
   Download,
@@ -32,292 +31,6 @@ const STORAGE_WATCHLIST = 'nongtro_market_watchlist_v1';
 const STORAGE_TARGETS = 'nongtro_market_targets_v1';
 const STORAGE_OVERRIDES = 'nongtro_market_local_overrides_v1';
 
-interface LocalizedMarketCopy {
-  title: string;
-  subtitle: string;
-  searchPlaceholder: string;
-  allCrops: string;
-  rice: string;
-  coffee: string;
-  vegetables: string;
-  fruits: string;
-  tracked: string;
-  latestPrice: string;
-  dailyChange: string;
-  periodChange: string;
-  periodRange: string;
-  dailyVolume: string;
-  tonsUnit: string;
-  movingAvg: string;
-  compareWith: string;
-  noCompare: string;
-  targetPrice: string;
-  setTarget: string;
-  clearTarget: string;
-  targetHit: string;
-  targetWaiting: string;
-  recordLocalPrice: string;
-  resetLocalPrice: string;
-  savePrice: string;
-  exportCsv: string;
-  marketBrief: string;
-  tableCrop: string;
-  tableTrend: string;
-  tablePrice: string;
-  tableChange: string;
-  tableRange30d: string;
-  tableVolume: string;
-  tableTrack: string;
-  trackBtn: string;
-  trackingBtn: string;
-  emptyTitle: string;
-  emptyDesc: string;
-  resetFilters: string;
-  highLabel: string;
-  lowLabel: string;
-  volumeLabel: string;
-  maLabel: string;
-  localOverrideTag: string;
-}
-
-const MARKET_COPY: Record<Language, LocalizedMarketCopy> = {
-  vi: {
-    title: 'Biểu Đồ Giá Nông Sản Hàng Ngày',
-    subtitle: 'Theo dõi diễn biến giá lúa gạo, cà phê, rau củ và trái cây theo ngày bằng biểu đồ D3.js',
-    searchPlaceholder: 'Tìm lúa OM 5451, cà phê Robusta, cà chua...',
-    allCrops: 'Tất cả',
-    rice: 'Lúa & Gạo',
-    coffee: 'Cà Phê & Tiêu',
-    vegetables: 'Rau Củ',
-    fruits: 'Trái Cây',
-    tracked: 'Đang theo dõi',
-    latestPrice: 'Giá hôm nay',
-    dailyChange: 'Biến động ngày',
-    periodChange: 'Biến động kỳ',
-    periodRange: 'Biên độ thấp – cao',
-    dailyVolume: 'Sản lượng giao dịch',
-    tonsUnit: 'tấn/ngày',
-    movingAvg: 'Đường TB 7 ngày',
-    compareWith: 'So sánh:',
-    noCompare: 'Không so sánh',
-    targetPrice: 'Giá bán mục tiêu (đ/kg)',
-    setTarget: 'Đặt ngưỡng',
-    clearTarget: 'Xóa',
-    targetHit: 'Đạt giá mục tiêu',
-    targetWaiting: 'Chờ chạm ngưỡng',
-    recordLocalPrice: 'Ghi giá thu mua tại vườn hôm nay',
-    resetLocalPrice: 'Khôi phục giá chuẩn',
-    savePrice: 'Cập nhật',
-    exportCsv: 'Xuất CSV',
-    marketBrief: 'Nhận định thị trường khu vực',
-    tableCrop: 'Nông sản & Vùng thu mua',
-    tableTrend: 'Xu hướng ngày',
-    tablePrice: 'Giá hiện tại',
-    tableChange: 'Ngày / Kỳ',
-    tableRange30d: 'Biên độ 30 ngày',
-    tableVolume: 'Khối lượng',
-    tableTrack: 'Theo dõi',
-    trackBtn: 'Theo dõi',
-    trackingBtn: 'Đang theo dõi',
-    emptyTitle: 'Không tìm thấy nông sản phù hợp',
-    emptyDesc: 'Hãy thử từ khóa khác hoặc bỏ bộ lọc khu vực/nhóm cây.',
-    resetFilters: 'Đặt lại bộ lọc',
-    highLabel: 'Cao nhất',
-    lowLabel: 'Thấp nhất',
-    volumeLabel: 'Khối lượng',
-    maLabel: 'TB 7 ngày',
-    localOverrideTag: 'Giá vườn đã ghi'
-  },
-  en: {
-    title: 'Daily Agricultural Market Prices',
-    subtitle: 'Track daily price trends for rice, coffee, vegetables, and regional fruits powered by D3.js',
-    searchPlaceholder: 'Search rice, coffee, tomatoes, region...',
-    allCrops: 'All Crops',
-    rice: 'Rice',
-    coffee: 'Coffee & Spices',
-    vegetables: 'Vegetables',
-    fruits: 'Fruits',
-    tracked: 'Watchlist',
-    latestPrice: 'Latest Price',
-    dailyChange: '24h Change',
-    periodChange: 'Period Change',
-    periodRange: 'Period Low – High',
-    dailyVolume: 'Daily Volume',
-    tonsUnit: 'tons/day',
-    movingAvg: '7-Day Moving Avg',
-    compareWith: 'Compare:',
-    noCompare: 'None',
-    targetPrice: 'Target Sell Price (VND/kg)',
-    setTarget: 'Set Target',
-    clearTarget: 'Clear',
-    targetHit: 'Target Reached',
-    targetWaiting: 'Below Target',
-    recordLocalPrice: 'Log today’s local farm-gate price',
-    resetLocalPrice: 'Reset baseline',
-    savePrice: 'Update',
-    exportCsv: 'Export CSV',
-    marketBrief: 'Regional Market Brief',
-    tableCrop: 'Commodity & Region',
-    tableTrend: 'Daily Trend',
-    tablePrice: 'Current Price',
-    tableChange: '24h / Period',
-    tableRange30d: '30D Spread',
-    tableVolume: 'Volume',
-    tableTrack: 'Watch',
-    trackBtn: 'Track',
-    trackingBtn: 'Tracking',
-    emptyTitle: 'No matching commodities',
-    emptyDesc: 'Try another search keyword or clear active category filters.',
-    resetFilters: 'Reset Filters',
-    highLabel: 'High',
-    lowLabel: 'Low',
-    volumeLabel: 'Volume',
-    maLabel: '7D Avg',
-    localOverrideTag: 'Local quote'
-  },
-  zh: {
-    title: '每日农产品市场行情',
-    subtitle: '基于 D3.js 实时追踪大米、咖啡、蔬菜与水果的每日价格走势',
-    searchPlaceholder: '搜索水稻、咖啡、番茄或产区...',
-    allCrops: '全部',
-    rice: '稻谷大米',
-    coffee: '咖啡胡椒',
-    vegetables: '新鲜蔬菜',
-    fruits: '热带水果',
-    tracked: '自选关注',
-    latestPrice: '今日报价',
-    dailyChange: '日涨跌幅',
-    periodChange: '区间涨跌',
-    periodRange: '区间最低–最高',
-    dailyVolume: '日成交量',
-    tonsUnit: '吨/日',
-    movingAvg: '7日均线',
-    compareWith: '对比:',
-    noCompare: '不对比',
-    targetPrice: '目标收购价 (VND/kg)',
-    setTarget: '设置提醒',
-    clearTarget: '清除',
-    targetHit: '已达目标价',
-    targetWaiting: '等待触发',
-    recordLocalPrice: '录入今日田头收购价',
-    resetLocalPrice: '恢复基准价',
-    savePrice: '更新',
-    exportCsv: '导出 CSV',
-    marketBrief: '产区市场简报',
-    tableCrop: '农产品与产区',
-    tableTrend: '每日走势',
-    tablePrice: '最新价格',
-    tableChange: '日 / 区间',
-    tableRange30d: '30日区间',
-    tableVolume: '成交量',
-    tableTrack: '关注',
-    trackBtn: '关注',
-    trackingBtn: '已关注',
-    emptyTitle: '未找到匹配的农产品',
-    emptyDesc: '请尝试更换关键词或清除筛选条件。',
-    resetFilters: '重置筛选',
-    highLabel: '最高',
-    lowLabel: '最低',
-    volumeLabel: '成交量',
-    maLabel: '7日均价',
-    localOverrideTag: '本地报价'
-  },
-  km: {
-    title: 'តម្លៃកសិផលប្រចាំថ្ងៃ',
-    subtitle: 'តាមដាននិន្នាការតម្លៃប្រចាំថ្ងៃសម្រាប់ស្រូវ កាហ្វេ បន្លែ និងផ្លែឈើដោយប្រើ D3.js',
-    searchPlaceholder: 'ស្វែងរក ស្រូវ កាហ្វេ ប៉េងប៉ោះ...',
-    allCrops: 'ទាំងអស់',
-    rice: 'ស្រូវ & អង្ករ',
-    coffee: 'កាហ្វេ & ម្រេច',
-    vegetables: 'បន្លែ',
-    fruits: 'ផ្លែឈើ',
-    tracked: 'កំពុងតាមដាន',
-    latestPrice: 'តម្លៃថ្ងៃនេះ',
-    dailyChange: 'បម្រែបម្រួលថ្ងៃនេះ',
-    periodChange: 'បម្រែបម្រួលរយៈពេល',
-    periodRange: 'ទាប – ខ្ពស់',
-    dailyVolume: 'បរិមាណជួញដូរ',
-    tonsUnit: 'តោន/ថ្ងៃ',
-    movingAvg: 'មធ្យម ៧ ថ្ងៃ',
-    compareWith: 'ប្រៀបធៀប:',
-    noCompare: 'គ្មាន',
-    targetPrice: 'តម្លៃគោលដៅ (VND/kg)',
-    setTarget: 'កំណត់គោលដៅ',
-    clearTarget: 'លុប',
-    targetHit: 'ដល់តម្លៃគោលដៅ',
-    targetWaiting: 'រង់ចាំតម្លៃ',
-    recordLocalPrice: 'កត់ត្រាតម្លៃកសិដ្ឋានថ្ងៃនេះ',
-    resetLocalPrice: 'ស្តារតម្លៃដើម',
-    savePrice: 'ធ្វើបច្ចុប្បន្នភាព',
-    exportCsv: 'ទាញយក CSV',
-    marketBrief: 'ការវិភាគទីផ្សារតំបន់',
-    tableCrop: 'កសិផល & តំបន់',
-    tableTrend: 'និន្នាការប្រចាំថ្ងៃ',
-    tablePrice: 'តម្លៃបច្ចុប្បន្ន',
-    tableChange: 'ថ្ងៃ / រយៈពេល',
-    tableRange30d: 'ចន្លោះ ៣០ ថ្ងៃ',
-    tableVolume: 'បរិមាណ',
-    tableTrack: 'តាមដាន',
-    trackBtn: 'តាមដាន',
-    trackingBtn: 'កំពុងតាមដាន',
-    emptyTitle: 'រកមិនឃើញកសិផលទេ',
-    emptyDesc: 'សូមសាកល្បងពាក្យស្វែងរកផ្សេងទៀត ឬកំណត់តម្រងឡើងវិញ។',
-    resetFilters: 'កំណត់តម្រងឡើងវិញ',
-    highLabel: 'ខ្ពស់បំផុត',
-    lowLabel: 'ទាបបំផុត',
-    volumeLabel: 'បរិមាណ',
-    maLabel: 'មធ្យម ៧ ថ្ងៃ',
-    localOverrideTag: 'តម្លៃក្នុងស្រុក'
-  },
-  ja: {
-    title: '農産物 日別市場価格トレンド',
-    subtitle: 'D3.js を用いて米・コーヒー・野菜・果物の日次価格推移を追跡',
-    searchPlaceholder: '米、コーヒー、トマト、産地を検索...',
-    allCrops: 'すべて',
-    rice: '米・穀物',
-    coffee: 'コーヒー・香辛料',
-    vegetables: '野菜',
-    fruits: '果物',
-    tracked: '追跡中',
-    latestPrice: '本日の価格',
-    dailyChange: '前日比',
-    periodChange: '期間比',
-    periodRange: '期間安値 – 高値',
-    dailyVolume: '日次取引量',
-    tonsUnit: 'トン/日',
-    movingAvg: '7日移動平均',
-    compareWith: '比較:',
-    noCompare: '比較なし',
-    targetPrice: '目標販売価格 (VND/kg)',
-    setTarget: '設定',
-    clearTarget: '解除',
-    targetHit: '目標価格到達',
-    targetWaiting: '目標待ち',
-    recordLocalPrice: '本日の産地買取価格を記録',
-    resetLocalPrice: '基準価格に戻す',
-    savePrice: '更新',
-    exportCsv: 'CSV出力',
-    marketBrief: '地域市場サマリー',
-    tableCrop: '品目・産地',
-    tableTrend: '日次推移',
-    tablePrice: '現在価格',
-    tableChange: '前日 / 期間',
-    tableRange30d: '30日レンジ',
-    tableVolume: '取引量',
-    tableTrack: '追跡',
-    trackBtn: '追跡',
-    trackingBtn: '追跡中',
-    emptyTitle: '該当する農産物が見つかりません',
-    emptyDesc: '検索キーワードまたはカテゴリーフィルターを変更してください。',
-    resetFilters: 'フィルターをリセット',
-    highLabel: '高値',
-    lowLabel: '安値',
-    volumeLabel: '取引量',
-    maLabel: '7日平均',
-    localOverrideTag: '現地記録'
-  }
-};
-
 interface ParsedPoint extends DailyPricePoint {
   dateObj: Date;
   maPrice: number;
@@ -335,8 +48,7 @@ function formatCompactPrice(val: number): string {
 }
 
 export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = false }) => {
-  const { language, theme } = useApp();
-  const copy = MARKET_COPY[language] || MARKET_COPY.vi;
+  const { language, localeTag, theme, t } = useApp();
   const isDark = theme === 'dark';
 
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
@@ -746,10 +458,10 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div className="space-y-1">
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-zinc-900 dark:text-zinc-100 text-balance">
-              {copy.title}
+              {t('mpTitle')}
             </h1>
             <p className="text-sm text-zinc-600 dark:text-zinc-400 max-w-2xl">
-              {copy.subtitle}
+              {t('mpSubtitle')}
             </p>
           </div>
 
@@ -760,7 +472,7 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
               className="px-4 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 text-xs font-bold flex items-center gap-2 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Download className="w-4 h-4 text-emerald-600" />
-              <span>{copy.exportCsv}</span>
+              <span>{t('mpExportCsv')}</span>
             </button>
           </div>
         </div>
@@ -771,12 +483,12 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
         <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pb-1 lg:pb-0">
           {(
             [
-              { id: 'all', label: copy.allCrops },
-              { id: 'rice', label: copy.rice },
-              { id: 'coffee', label: copy.coffee },
-              { id: 'vegetables', label: copy.vegetables },
-              { id: 'fruits', label: copy.fruits },
-              { id: 'tracked', label: `${copy.tracked} (${trackedIds.length})` }
+              { id: 'all', label: t('mpAllCrops') },
+              { id: 'rice', label: t('mpRice') },
+              { id: 'coffee', label: t('mpCoffee') },
+              { id: 'vegetables', label: t('mpVegetables') },
+              { id: 'fruits', label: t('mpFruits') },
+              { id: 'tracked', label: `${t('mpTracked')} (${trackedIds.length})` }
             ] as Array<{ id: CategoryFilter; label: string }>
           ).map(cat => (
             <button
@@ -800,7 +512,7 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
             type="text"
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
-            placeholder={copy.searchPlaceholder}
+            placeholder={t('mpSearchPlaceholder')}
             className="w-full pl-9 pr-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-xs sm:text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
           />
         </div>
@@ -832,7 +544,7 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
                   }`}
                 />
                 <span>
-                  {trackedIds.includes(activeCommodity.id) ? copy.trackingBtn : copy.trackBtn}
+                  {trackedIds.includes(activeCommodity.id) ? t('mpTrackingBtn') : t('mpTrackBtn')}
                 </span>
               </button>
             </div>
@@ -845,7 +557,7 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
                 <>
                   <span aria-hidden="true">·</span>
                   <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
-                    {copy.localOverrideTag}
+                    {t('mpLocalOverrideTag')}
                   </span>
                 </>
               )}
@@ -860,9 +572,9 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
                     }`}
                   >
                     <Bell className="w-3 h-3" />
-                    {isTargetReached ? copy.targetHit : copy.targetWaiting}:{' '}
+                    {isTargetReached ? t('mpTargetHit') : t('mpTargetWaiting')}:{' '}
                     <span className="tabular-nums">
-                      {activeTargetPrice.toLocaleString('vi-VN')} {activeCommodity.unit}
+                      {activeTargetPrice.toLocaleString(localeTag)} {activeCommodity.unit}
                     </span>
                   </span>
                 </>
@@ -890,14 +602,14 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
             </div>
 
             <label className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-xs text-zinc-700 dark:text-zinc-300">
-              <span className="font-semibold whitespace-nowrap">{copy.compareWith}</span>
+              <span className="font-semibold whitespace-nowrap">{t('mpCompareWith')}</span>
               <select
                 value={compareId}
                 onChange={e => setCompareId(e.target.value)}
                 className="bg-transparent font-bold text-zinc-900 dark:text-zinc-100 focus:outline-none max-w-[160px] truncate"
               >
                 <option value="" className="bg-white dark:bg-zinc-900">
-                  {copy.noCompare}
+                  {t('mpNoCompare')}
                 </option>
                 {commodities
                   .filter(c => c.id !== activeCommodity.id)
@@ -923,7 +635,7 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
                     : 'bg-zinc-50 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-500 dark:text-zinc-400'
                 }`}
               >
-                {copy.movingAvg}
+                {t('mpMovingAvg')}
               </button>
             )}
           </div>
@@ -932,9 +644,9 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
         {/* 4-column Numeric KPI Row */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 pb-2">
           <div>
-            <div className="text-xs text-zinc-500 dark:text-zinc-400">{copy.latestPrice}</div>
+            <div className="text-xs text-zinc-500 dark:text-zinc-400">{t('mpLatestPrice')}</div>
             <div className="text-xl sm:text-2xl font-extrabold text-zinc-900 dark:text-zinc-100 font-mono tabular-nums mt-0.5">
-              {latestPoint.price.toLocaleString('vi-VN')}{' '}
+              {latestPoint.price.toLocaleString(localeTag)}{' '}
               <span className="text-xs font-sans font-semibold text-zinc-500">
                 {activeCommodity.unit}
               </span>
@@ -943,7 +655,7 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
 
           <div>
             <div className="text-xs text-zinc-500 dark:text-zinc-400">
-              {copy.dailyChange} · {copy.periodChange} ({timeRange})
+              {t('mpDailyChange')} · {t('mpPeriodChange')} ({timeRange})
             </div>
             <div className="flex flex-wrap items-center gap-2 mt-1 font-mono tabular-nums text-sm font-bold">
               <span
@@ -976,18 +688,18 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
           </div>
 
           <div>
-            <div className="text-xs text-zinc-500 dark:text-zinc-400">{copy.periodRange}</div>
+            <div className="text-xs text-zinc-500 dark:text-zinc-400">{t('mpPeriodRange')}</div>
             <div className="text-sm sm:text-base font-bold text-zinc-800 dark:text-zinc-200 font-mono tabular-nums mt-1">
-              {periodLow.toLocaleString('vi-VN')} – {periodHigh.toLocaleString('vi-VN')}
+              {periodLow.toLocaleString(localeTag)} – {periodHigh.toLocaleString(localeTag)}
             </div>
           </div>
 
           <div>
-            <div className="text-xs text-zinc-500 dark:text-zinc-400">{copy.dailyVolume}</div>
+            <div className="text-xs text-zinc-500 dark:text-zinc-400">{t('mpDailyVolume')}</div>
             <div className="text-sm sm:text-base font-bold text-zinc-800 dark:text-zinc-200 font-mono tabular-nums mt-1">
-              {avgDailyVol.toLocaleString('vi-VN')}{' '}
+              {avgDailyVol.toLocaleString(localeTag)}{' '}
               <span className="text-xs font-sans font-medium text-zinc-500">
-                {copy.tonsUnit}
+                {t('mpTonsUnit')}
               </span>
             </div>
           </div>
@@ -1002,18 +714,18 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
                 {focusedPoint.dayLabel} ({focusedPoint.date})
               </span>
               <span className="text-emerald-700 dark:text-emerald-400 font-bold">
-                {focusedPoint.price.toLocaleString('vi-VN')} {activeCommodity.unit}
+                {focusedPoint.price.toLocaleString(localeTag)} {activeCommodity.unit}
                 {isCompareMode &&
                   ` (${focusedPoint.pctFromStart >= 0 ? '+' : ''}${focusedPoint.pctFromStart}%)`}
               </span>
               {!isCompareMode && showMovingAvg && (
                 <span className="text-amber-600 dark:text-amber-400">
-                  {copy.maLabel}: {focusedPoint.maPrice.toLocaleString('vi-VN')}
+                  {t('mpMaLabel')}: {focusedPoint.maPrice.toLocaleString(localeTag)}
                 </span>
               )}
               {isCompareMode && compareCommodity && focusedPoint.comparePrice !== undefined && (
                 <span className="text-sky-600 dark:text-sky-400 font-bold">
-                  {displayName(compareCommodity)}: {focusedPoint.comparePrice.toLocaleString('vi-VN')} (
+                  {displayName(compareCommodity)}: {focusedPoint.comparePrice.toLocaleString(localeTag)} (
                   {(focusedPoint.comparePctFromStart ?? 0) >= 0 ? '+' : ''}
                   {focusedPoint.comparePctFromStart}%)
                 </span>
@@ -1021,13 +733,13 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
             </div>
             <div className="flex items-center gap-3 text-zinc-500 dark:text-zinc-400 font-mono tabular-nums">
               <span>
-                {copy.lowLabel}: {focusedPoint.low.toLocaleString('vi-VN')}
+                {t('mpLowLabel')}: {focusedPoint.low.toLocaleString(localeTag)}
               </span>
               <span>
-                {copy.highLabel}: {focusedPoint.high.toLocaleString('vi-VN')}
+                {t('mpHighLabel')}: {focusedPoint.high.toLocaleString(localeTag)}
               </span>
               <span>
-                {copy.volumeLabel}: {focusedPoint.volumeTons}t
+                {t('mpVolumeLabel')}: {focusedPoint.volumeTons}t
               </span>
             </div>
           </div>
@@ -1039,7 +751,7 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
               viewBox={`0 0 ${chartWidth} ${chartHeight}`}
               className="w-full select-none touch-pan-y"
               role="img"
-              aria-label={`${displayName(activeCommodity)} D3 price trend`}
+              aria-label={t('mpAriaTrend', { name: displayName(activeCommodity) })}
             >
               <defs>
                 <linearGradient id={`price-area-${activeCommodity.id}`} x1="0" y1="0" x2="0" y2="1">
@@ -1154,7 +866,7 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
                         fill="#d97706"
                         className="font-mono tabular-nums"
                       >
-                        Target: {activeTargetPrice.toLocaleString('vi-VN')}
+                        {t('mpTargetSvgLabel', { price: activeTargetPrice.toLocaleString(localeTag) })}
                       </text>
                     </g>
                   )}
@@ -1285,7 +997,7 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
             {!isCompareMode && showMovingAvg && (
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-3 h-0.5 rounded-full inline-block bg-amber-500" />
-                {copy.movingAvg}
+                {t('mpMovingAvg')}
               </span>
             )}
             {isCompareMode && compareCommodity && (
@@ -1304,7 +1016,7 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-4 border-t border-zinc-100 dark:border-zinc-800">
           <div className="lg:col-span-5 space-y-1">
             <div className="text-xs font-bold text-zinc-800 dark:text-zinc-200">
-              {copy.marketBrief}
+              {t('mpMarketBrief')}
             </div>
             <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
               {language === 'vi' ? activeCommodity.marketAnalysis : activeCommodity.marketAnalysisEn}
@@ -1316,7 +1028,7 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
             className="lg:col-span-3 flex flex-col justify-between gap-2"
           >
             <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-              {copy.targetPrice}
+              {t('mpTargetPrice')}
             </label>
             <div className="flex items-center gap-1.5">
               <input
@@ -1325,14 +1037,14 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
                 step={100}
                 value={targetInput}
                 onChange={e => setTargetInput(e.target.value)}
-                placeholder="VD: 120000"
+                placeholder={t('mpTargetPlaceholder')}
                 className="w-full px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-xs font-mono tabular-nums text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-amber-500/40"
               />
               <button
                 type="submit"
                 className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-amber-950 text-xs font-bold whitespace-nowrap cursor-pointer transition-colors"
               >
-                {copy.setTarget}
+                {t('mpSetTarget')}
               </button>
               {activeTargetPrice && (
                 <button
@@ -1340,7 +1052,7 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
                   onClick={handleClearTargetPrice}
                   className="px-2.5 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
                 >
-                  {copy.clearTarget}
+                  {t('mpClearTarget')}
                 </button>
               )}
             </div>
@@ -1352,7 +1064,7 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
           >
             <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300 flex items-center gap-1.5">
               <Edit3 className="w-3.5 h-3.5 text-emerald-600" />
-              <span>{copy.recordLocalPrice}</span>
+              <span>{t('mpRecordLocalPrice')}</span>
             </label>
             <div className="flex items-center gap-1.5">
               <input
@@ -1367,13 +1079,13 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
                 type="submit"
                 className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold whitespace-nowrap cursor-pointer transition-colors"
               >
-                {copy.savePrice}
+                {t('mpSavePrice')}
               </button>
               {localOverrides[activeCommodity.id] && (
                 <button
                   type="button"
                   onClick={handleResetLocalPrice}
-                  title={copy.resetLocalPrice}
+                  title={t('mpResetLocalPrice')}
                   className="p-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
@@ -1389,10 +1101,10 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
         {filteredCommodities.length === 0 ? (
           <div className="p-10 text-center space-y-3">
             <h3 className="text-base font-bold text-zinc-800 dark:text-zinc-200">
-              {copy.emptyTitle}
+              {t('mpEmptyTitle')}
             </h3>
             <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-md mx-auto">
-              {copy.emptyDesc}
+              {t('mpEmptyDesc')}
             </p>
             <button
               type="button"
@@ -1402,7 +1114,7 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
               }}
               className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition-colors cursor-pointer"
             >
-              {copy.resetFilters}
+              {t('mpResetFilters')}
             </button>
           </div>
         ) : (
@@ -1410,13 +1122,13 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-zinc-200 dark:border-zinc-800 text-xs font-semibold text-zinc-500 dark:text-zinc-400 bg-zinc-50/70 dark:bg-zinc-800/40">
-                  <th className="py-3 px-4">{copy.tableCrop}</th>
-                  <th className="py-3 px-3 hidden sm:table-cell">{copy.tableTrend}</th>
-                  <th className="py-3 px-3 text-right">{copy.tablePrice}</th>
-                  <th className="py-3 px-3 text-right">{copy.tableChange}</th>
-                  <th className="py-3 px-3 text-right hidden md:table-cell">{copy.tableRange30d}</th>
-                  <th className="py-3 px-3 text-right hidden lg:table-cell">{copy.tableVolume}</th>
-                  <th className="py-3 px-4 text-right">{copy.tableTrack}</th>
+                  <th className="py-3 px-4">{t('mpTableCrop')}</th>
+                  <th className="py-3 px-3 hidden sm:table-cell">{t('mpTableTrend')}</th>
+                  <th className="py-3 px-3 text-right">{t('mpTablePrice')}</th>
+                  <th className="py-3 px-3 text-right">{t('mpTableChange')}</th>
+                  <th className="py-3 px-3 text-right hidden md:table-cell">{t('mpTableRange30d')}</th>
+                  <th className="py-3 px-3 text-right hidden lg:table-cell">{t('mpTableVolume')}</th>
+                  <th className="py-3 px-4 text-right">{t('mpTableTrack')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800 text-xs sm:text-sm">
@@ -1451,7 +1163,7 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
                           <span>{displayName(item)}</span>
                           {rowHit && (
                             <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                              · {copy.targetHit}
+                              · {t('mpTargetHit')}
                             </span>
                           )}
                         </div>
@@ -1468,7 +1180,7 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
                       </td>
 
                       <td className="py-3 px-3 text-right font-mono tabular-nums font-extrabold text-zinc-900 dark:text-zinc-100 whitespace-nowrap">
-                        {lastPt.price.toLocaleString('vi-VN')}{' '}
+                        {lastPt.price.toLocaleString(localeTag)}{' '}
                         <span className="text-[11px] font-sans font-normal text-zinc-500">
                           {item.unit}
                         </span>
@@ -1499,11 +1211,11 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
                       </td>
 
                       <td className="py-3 px-3 text-right font-mono tabular-nums text-xs text-zinc-600 dark:text-zinc-400 hidden md:table-cell whitespace-nowrap">
-                        {min30.toLocaleString('vi-VN')} – {max30.toLocaleString('vi-VN')}
+                        {min30.toLocaleString(localeTag)} – {max30.toLocaleString(localeTag)}
                       </td>
 
                       <td className="py-3 px-3 text-right font-mono tabular-nums text-xs text-zinc-600 dark:text-zinc-400 hidden lg:table-cell whitespace-nowrap">
-                        {lastPt.volumeTons.toLocaleString('vi-VN')} t
+                        {lastPt.volumeTons.toLocaleString(localeTag)} t
                       </td>
 
                       <td className="py-3 px-4 text-right">
@@ -1513,7 +1225,7 @@ export const MarketPriceView: React.FC<MarketPriceViewProps> = ({ embedded = fal
                             e.stopPropagation();
                             toggleTrackCrop(item.id);
                           }}
-                          aria-label={isTracked ? copy.trackingBtn : copy.trackBtn}
+                          aria-label={isTracked ? t('mpTrackingBtn') : t('mpTrackBtn')}
                           className={`p-2 rounded-lg border transition-colors cursor-pointer ${
                             isTracked
                               ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-300 dark:border-amber-700 text-amber-600 dark:text-amber-400'

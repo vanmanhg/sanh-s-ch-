@@ -35,13 +35,13 @@ interface ExpertConsultViewProps {
   onClearInitialPlant?: () => void;
 }
 
-const QA_CATEGORY_LABELS: Record<ExpertQAQuestion['category'], string> = {
-  disease: 'Nấm & Bệnh hại',
-  pest: 'Sâu & Côn trùng',
-  nutrition: 'Dinh dưỡng & Phân bón',
-  soil: 'Đất & Giá thể',
-  pruning: 'Cắt tỉa & Tạo tán',
-  general: 'Chăm sóc tổng quát'
+const QA_CATEGORY_KEYS: Record<ExpertQAQuestion['category'], string> = {
+  disease: 'expQaCatDisease',
+  pest: 'expQaCatPest',
+  nutrition: 'expQaCatNutrition',
+  soil: 'expQaCatSoil',
+  pruning: 'expQaCatPruning',
+  general: 'expQaCatGeneral'
 };
 
 const compressImageFile = (file: File, maxDim: number = 900): Promise<string> => {
@@ -93,7 +93,8 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
     addQAFollowUp,
     toggleQAHelpful,
     toggleQAResolved,
-    isOffline
+    isOffline,
+    t
   } = useApp();
 
   // Direct Messaging State
@@ -123,7 +124,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
       setMessageInput(prev =>
         prev.trim()
           ? prev
-          : `Nhờ chuyên gia xem giúp hồ sơ sinh trưởng và tình trạng hiện tại của cây "${initialPlant.name}" trong vườn nhà tôi.`
+          : t('expInitialPlantMsg', { name: initialPlant.name })
       );
     }
   }, [initialPlant]);
@@ -183,8 +184,8 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
     const textToSend =
       trimmed ||
       (attachedPlant
-        ? `Gửi chuyên gia hồ sơ cây ${attachedPlant.name} để nhờ tư vấn chăm sóc.`
-        : 'Gửi ảnh cây trồng nhờ chuyên gia kiểm tra.');
+        ? t('expSendPlantMsgFallback', { name: attachedPlant.name })
+        : t('expSendPhotoMsgFallback'));
 
     const plantPayload = attachedPlant || undefined;
     const imgPayload = uploadedDmImage || undefined;
@@ -241,9 +242,16 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
 
   const filteredQuestions = useMemo(() => {
     const q = qaSearch.trim().toLowerCase();
+    const selfPrefix = t('ctxAuthorSelfPrefix');
     return expertQAQuestions.filter(item => {
       if (qaFilter === 'mine') {
-        if (!item.authorName.startsWith('Tôi')) return false;
+        if (
+          !item.authorName.startsWith('Tôi') &&
+          !item.authorName.startsWith(selfPrefix) &&
+          !item.id.startsWith('qa-exp-')
+        ) {
+          return false;
+        }
       } else if (qaFilter !== 'all' && item.category !== qaFilter) {
         return false;
       }
@@ -255,7 +263,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
         item.answers.some(a => a.content.toLowerCase().includes(q))
       );
     });
-  }, [expertQAQuestions, qaFilter, qaSearch]);
+  }, [expertQAQuestions, qaFilter, qaSearch, t]);
 
   const handleQaImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -272,7 +280,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
   const handleSubmitQa = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!qaTitle.trim() || !qaContent.trim()) {
-      setQaFormError('Vui lòng nhập tiêu đề và mô tả chi tiết tình trạng cây.');
+      setQaFormError(t('expQaFormError'));
       return;
     }
     setQaFormError('');
@@ -312,10 +320,10 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
         <aside className="lg:col-span-4 bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 p-4 flex flex-col gap-3">
           <div className="flex items-center justify-between px-1">
             <h3 className="text-sm font-extrabold text-zinc-900 dark:text-zinc-100">
-              Danh sách Chuyên Gia
+              {t('expListTitle')}
             </h3>
             <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-              {AGRI_EXPERTS.filter(e => e.isOnline).length} trực tuyến
+              {t('expOnlineCount', { count: AGRI_EXPERTS.filter(e => e.isOnline).length })}
             </span>
           </div>
 
@@ -325,7 +333,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
               type="text"
               value={expertSearch}
               onChange={e => setExpertSearch(e.target.value)}
-              placeholder="Tìm chuyên gia, chuyên môn..."
+              placeholder={t('expSearchPlaceholder')}
               className="w-full pl-9 pr-3 py-2 text-xs rounded-xl bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-zinc-800 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
             />
           </div>
@@ -364,7 +372,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
                     )}
                     {exp.isOnline && (
                       <span
-                        title="Đang trực tuyến"
+                        title={t('expOnlineTooltip')}
                         className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-white dark:border-zinc-900"
                       />
                     )}
@@ -386,14 +394,14 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
                     </p>
                     <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate mt-1">
                       {lastMsg
-                        ? `${lastMsg.sender === 'user' ? 'Bạn: ' : ''}${lastMsg.content}`
+                        ? `${lastMsg.sender === 'user' ? t('expYouPrefix') : ''}${lastMsg.content}`
                         : exp.specialty.slice(0, 2).join(' · ')}
                     </p>
                     <div className="flex items-center justify-between mt-1.5 text-[10px] text-zinc-400">
-                      <span>{thread?.lastMessageAt || (exp.isOnline ? 'Phản hồi ~5 phút' : 'Ngoại tuyến')}</span>
+                      <span>{thread?.lastMessageAt || (exp.isOnline ? t('expReplyEta') : t('expOfflineStatus'))}</span>
                       {thread?.status === 'resolved' && (
                         <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
-                          Đã xong
+                          {t('expDoneShort')}
                         </span>
                       )}
                     </div>
@@ -458,7 +466,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
                   }`}
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>{activeThread.status === 'resolved' ? 'Đã giải quyết' : 'Đánh dấu xong'}</span>
+                  <span>{activeThread.status === 'resolved' ? t('expResolvedBtn') : t('expMarkDoneBtn')}</span>
                 </button>
               )}
             </div>
@@ -470,10 +478,10 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
               <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 p-5 text-center space-y-2 max-w-md mx-auto my-6">
                 <Stethoscope className="w-8 h-8 text-emerald-600 mx-auto" />
                 <h4 className="font-bold text-sm text-zinc-900 dark:text-zinc-100">
-                  Bắt đầu tư vấn 1-1 cùng {activeExpert.name}
+                  {t('expStartDmTitle', { name: activeExpert.name })}
                 </h4>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                  Đính kèm hồ sơ cây từ Vườn Của Tôi hoặc tải ảnh triệu chứng lá/rễ để nhận phác đồ chăm sóc cá nhân hóa.
+                  {t('expStartDmDesc')}
                 </p>
               </div>
             )}
@@ -497,7 +505,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
                         />
                       ) : (
                         <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white text-xs font-bold flex items-center justify-center">
-                          CG
+                          {t('expBadgeShort')}
                         </div>
                       )}
                     </div>
@@ -522,7 +530,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
                           <img
                             key={imgKey}
                             src={att.url}
-                            alt="Ảnh cây gửi chuyên gia"
+                            alt={t('expPlantImgAlt')}
                             referrerPolicy="no-referrer"
                             onError={() => markImgFailed(imgKey)}
                             className="max-h-56 rounded-2xl border border-zinc-200 dark:border-zinc-700 object-cover shadow-xs"
@@ -541,7 +549,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
                             </div>
                             <div className="min-w-0">
                               <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 uppercase tracking-wide">
-                                Hồ sơ cây đính kèm
+                                {t('expAttachedPlantHeader')}
                               </div>
                               <div className="text-xs font-extrabold text-zinc-900 dark:text-zinc-100 truncate">
                                 {att.plantName}
@@ -565,7 +573,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
                             <div className="flex items-center justify-between gap-2">
                               <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400 font-extrabold text-xs">
                                 <ShieldCheck className="w-4 h-4 shrink-0" />
-                                <span>{att.title || 'Phác đồ chăm sóc khuyến nghị'}</span>
+                                <span>{att.title || t('expDefaultRxTitle')}</span>
                               </div>
                               {att.plantName && (
                                 <span className="text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">
@@ -594,7 +602,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
                                     handleSavePrescriptionToLog(
                                       saveKey,
                                       att.plantId,
-                                      att.title || 'Phác đồ chuyên gia',
+                                      att.title || t('expDefaultRxFallbackTitle'),
                                       att.recommendations || [],
                                       att.suggestedCareType
                                     )
@@ -608,12 +616,12 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
                                   {isSaved ? (
                                     <>
                                       <Check className="w-3.5 h-3.5" />
-                                      <span>Đã lưu vào Nhật Ký Cây</span>
+                                      <span>{t('expSavedToLog')}</span>
                                     </>
                                   ) : (
                                     <>
                                       <BookmarkCheck className="w-3.5 h-3.5" />
-                                      <span>Lưu Phác Đồ Vào Vườn</span>
+                                      <span>{t('expSaveToGarden')}</span>
                                     </>
                                   )}
                                 </button>
@@ -638,7 +646,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
                   <Loader2 className="w-4 h-4 animate-spin" />
                 </div>
                 <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl px-4 py-2.5 text-xs text-zinc-500 dark:text-zinc-400">
-                  {activeExpert.name} đang kiểm tra dữ liệu và soạn hướng dẫn...
+                  {t('expTypingNotice', { name: activeExpert.name })}
                 </div>
               </div>
             )}
@@ -658,7 +666,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
                   <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-300">
                     <Sprout className="w-3.5 h-3.5 shrink-0" />
                     <span className="font-bold truncate max-w-[200px]">
-                      {attachedPlant.name} ({attachedPlant.healthScore}% sức khỏe)
+                      {attachedPlant.name} {t('expHealthPct', { score: attachedPlant.healthScore })}
                     </span>
                     <button
                       type="button"
@@ -667,7 +675,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
                         onClearInitialPlant?.();
                       }}
                       className="text-emerald-700 dark:text-emerald-400 hover:text-rose-600 cursor-pointer"
-                      aria-label="Bỏ đính kèm cây"
+                      aria-label={t('expDetachPlantAria')}
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -678,14 +686,14 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
                   <div className="relative inline-flex items-center">
                     <img
                       src={uploadedDmImage}
-                      alt="Ảnh đính kèm"
+                      alt={t('expAttachedImgAlt')}
                       className="h-12 w-12 rounded-xl object-cover border border-zinc-200 dark:border-zinc-700"
                     />
                     <button
                       type="button"
                       onClick={() => setUploadedDmImage('')}
                       className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-zinc-900 text-white flex items-center justify-center cursor-pointer"
-                      aria-label="Xóa ảnh"
+                      aria-label={t('expRemoveImgAria')}
                     >
                       <X className="w-3 h-3" />
                     </button>
@@ -697,9 +705,9 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
             {/* Quick Suggestion Chips */}
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
               {[
-                'Lên phác đồ ngừa nấm mùa mưa',
-                'Kiểm tra lịch tưới & độ ẩm đất',
-                'Tư vấn phân hữu cơ giúp đậu hoa/quả'
+                t('expChip1'),
+                t('expChip2'),
+                t('expChip3')
               ].map(chip => (
                 <button
                   key={chip}
@@ -716,7 +724,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
             {showPlantPicker && (
               <div className="p-2.5 rounded-2xl bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700 space-y-2">
                 <div className="flex items-center justify-between text-[11px] font-bold text-zinc-600 dark:text-zinc-300">
-                  <span>Chọn cây từ Vườn Của Tôi để gửi kèm thông số:</span>
+                  <span>{t('expPickPlantTitle')}</span>
                   <button
                     type="button"
                     onClick={() => setShowPlantPicker(false)}
@@ -742,7 +750,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
                           {p.name}
                         </div>
                         <div className="text-[10px] text-zinc-500">
-                          Sức khỏe {p.healthScore}% · Ẩm đất {p.soilMoisturePercent ?? 50}%
+                          {t('expPlantStats', { health: p.healthScore, moisture: p.soilMoisturePercent ?? 50 })}
                         </div>
                       </div>
                     </button>
@@ -755,14 +763,14 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
               <button
                 type="button"
                 onClick={() => setShowPlantPicker(prev => !prev)}
-                title="Đính kèm hồ sơ cây từ vườn"
+                title={t('expAttachPlantTitle')}
                 className="p-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 text-zinc-600 dark:text-zinc-300 hover:text-emerald-700 cursor-pointer transition-colors shrink-0"
               >
                 <Sprout className="w-4 h-4" />
               </button>
 
               <label
-                title="Tải ảnh lá hoặc thân cây"
+                title={t('expUploadPhotoTitle')}
                 className="p-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 text-zinc-600 dark:text-zinc-300 hover:text-emerald-700 cursor-pointer transition-colors shrink-0"
               >
                 <ImageIcon className="w-4 h-4" />
@@ -786,8 +794,8 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
                 }}
                 placeholder={
                   isOffline
-                    ? 'Đang ngoại tuyến — tin nhắn sẽ nhận tư vấn cơ bản & lưu cục bộ...'
-                    : `Nhắn tin cho ${activeExpert.name}...`
+                    ? t('expOfflinePlaceholder')
+                    : t('expOnlinePlaceholder', { name: activeExpert.name })
                 }
                 className="flex-1 px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs sm:text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/40 resize-none max-h-28"
               />
@@ -802,7 +810,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
                 ) : (
                   <Send className="w-4 h-4" />
                 )}
-                <span className="hidden sm:inline">Gửi</span>
+                <span className="hidden sm:inline">{t('expSendBtn')}</span>
               </button>
             </div>
           </form>
@@ -820,10 +828,10 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
           <div>
             <h3 className="text-base sm:text-lg font-extrabold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
               <HelpCircle className="w-5 h-5 text-emerald-600" />
-              <span>Hỏi Đáp Cá Nhân Hóa Cùng Chuyên Gia Nông Nghiệp</span>
+              <span>{t('expQaBoardTitle')}</span>
             </h3>
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              Gửi câu hỏi kèm thông số vườn và hình ảnh thực tế để nhận giải đáp có phác đồ từng bước từ chuyên gia phù hợp
+              {t('expQaBoardDesc')}
             </p>
           </div>
 
@@ -833,7 +841,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
             className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 cursor-pointer shadow-xs shrink-0 transition-colors"
           >
             <Plus className="w-4 h-4" />
-            <span>Đặt Câu Hỏi Chuyên Gia</span>
+            <span>{t('expAskExpertBtn')}</span>
           </button>
         </div>
 
@@ -845,7 +853,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
               type="text"
               value={qaSearch}
               onChange={e => setQaSearch(e.target.value)}
-              placeholder="Tìm kiếm câu hỏi theo tên cây, triệu chứng hoặc phác đồ..."
+              placeholder={t('expQaSearchPlaceholder')}
               className="w-full pl-9 pr-3 py-2 text-xs rounded-xl bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-zinc-800 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
             />
           </div>
@@ -853,13 +861,13 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
             <Filter className="w-3.5 h-3.5 text-zinc-400 shrink-0 mr-1" />
             {[
-              { id: 'all', label: 'Tất cả' },
-              { id: 'mine', label: 'Của tôi' },
-              { id: 'disease', label: 'Bệnh hại' },
-              { id: 'pest', label: 'Sâu bọ' },
-              { id: 'nutrition', label: 'Dinh dưỡng' },
-              { id: 'soil', label: 'Đất trồng' },
-              { id: 'general', label: 'Tổng quát' }
+              { id: 'all', label: t('expQaFilterAll') },
+              { id: 'mine', label: t('expQaFilterMine') },
+              { id: 'disease', label: t('expQaFilterDisease') },
+              { id: 'pest', label: t('expQaFilterPest') },
+              { id: 'nutrition', label: t('expQaFilterNutrition') },
+              { id: 'soil', label: t('expQaFilterSoil') },
+              { id: 'general', label: t('expQaFilterGeneral') }
             ].map(tab => (
               <button
                 key={tab.id}
@@ -884,7 +892,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
           <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 p-8 text-center space-y-2">
             <HelpCircle className="w-8 h-8 text-zinc-400 mx-auto" />
             <p className="text-sm font-bold text-zinc-700 dark:text-zinc-300">
-              Chưa có câu hỏi nào khớp bộ lọc hiện tại
+              {t('expQaEmpty')}
             </p>
             <button
               type="button"
@@ -894,7 +902,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
               }}
               className="text-xs font-bold text-emerald-600 hover:underline cursor-pointer"
             >
-              Xem tất cả câu hỏi
+              {t('expQaViewAll')}
             </button>
           </div>
         ) : (
@@ -917,14 +925,14 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
                       }`}
                     >
                       {q.status === 'resolved'
-                        ? 'Đã giải quyết'
+                        ? t('expStatusResolved')
                         : q.status === 'answered'
-                        ? 'Chuyên gia đã trả lời'
-                        : 'Đang chờ chuyên gia'}
+                        ? t('expStatusAnswered')
+                        : t('expStatusPending')}
                     </span>
 
                     <span className="px-2 py-0.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 font-semibold">
-                      {QA_CATEGORY_LABELS[q.category]}
+                      {t(QA_CATEGORY_KEYS[q.category])}
                     </span>
 
                     <span className="text-zinc-400">
@@ -947,7 +955,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
                   }`}
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>{q.status === 'resolved' ? 'Đã xử lý xong' : 'Đánh dấu đã xong'}</span>
+                  <span>{q.status === 'resolved' ? t('expQaDone') : t('expQaMarkDone')}</span>
                 </button>
               </div>
 
@@ -1012,7 +1020,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
                               />
                             ) : (
                               <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white text-xs font-bold flex items-center justify-center">
-                                CG
+                                {t('expBadgeShort')}
                               </div>
                             )}
                             <div>
@@ -1021,7 +1029,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
                                   {ans.expertName}
                                 </span>
                                 <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 text-[10px] font-bold">
-                                  Chuyên gia xác thực
+                                  {t('expVerifiedBadge')}
                                 </span>
                               </div>
                               <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
@@ -1043,7 +1051,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
                         {ans.recommendations && ans.recommendations.length > 0 && (
                           <div className="rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 p-3 space-y-1.5">
                             <div className="text-[11px] font-extrabold text-emerald-700 dark:text-emerald-400 uppercase tracking-wide">
-                              Các bước xử lý khuyến nghị
+                              {t('expRecommendedSteps')}
                             </div>
                             <ul className="space-y-1 text-xs text-zinc-700 dark:text-zinc-300">
                               {ans.recommendations.map((step, i) => (
@@ -1068,12 +1076,12 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
                               }`}
                             >
                               <ThumbsUp className="w-3.5 h-3.5" />
-                              <span>Hữu ích ({ans.helpfulCount})</span>
+                              <span>{t('expHelpfulCount', { count: ans.helpfulCount })}</span>
                             </button>
 
                             {ans.followUpDays && (
                               <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                                Kiểm tra lại sau {ans.followUpDays} ngày
+                                {t('expRecheckDays', { days: ans.followUpDays })}
                               </span>
                             )}
                           </div>
@@ -1098,7 +1106,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
                               }`}
                             >
                               <BookmarkCheck className="w-3.5 h-3.5" />
-                              <span>{isSaved ? 'Đã lưu nhật ký' : 'Lưu vào Nhật Ký Cây'}</span>
+                              <span>{isSaved ? t('expSavedLogShort') : t('expSaveLogShort')}</span>
                             </button>
                           )}
                         </div>
@@ -1117,7 +1125,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
                       type="text"
                       value={followUpText}
                       onChange={e => setFollowUpText(e.target.value)}
-                      placeholder="Nhập câu hỏi bổ sung hoặc kết quả sau khi xử lý..."
+                      placeholder={t('expFollowUpPlaceholder')}
                       className="flex-1 px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs text-zinc-900 dark:text-zinc-100"
                     />
                     <button
@@ -1127,7 +1135,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
                       className="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 disabled:opacity-50 cursor-pointer flex items-center gap-1.5"
                     >
                       {isSubmittingQA ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-                      <span>Gửi</span>
+                      <span>{t('expSendBtn')}</span>
                     </button>
                     <button
                       type="button"
@@ -1148,7 +1156,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
                       className="text-xs font-bold text-emerald-700 dark:text-emerald-400 hover:underline flex items-center gap-1.5 cursor-pointer"
                     >
                       <MessageSquarePlus className="w-3.5 h-3.5" />
-                      <span>Hỏi thêm chuyên gia về vấn đề này</span>
+                      <span>{t('expAskMoreBtn')}</span>
                     </button>
                   </div>
                 )}
@@ -1166,10 +1174,10 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
               <div>
                 <h3 className="font-extrabold text-base text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-emerald-600" />
-                  <span>Gửi Câu Hỏi Tới Chuyên Gia Nông Nghiệp</span>
+                  <span>{t('expAskModalTitle')}</span>
                 </h3>
                 <p className="text-[11px] text-zinc-500">
-                  Hệ thống tự động đính kèm điều kiện thời tiết khu vực để chuyên gia chẩn đoán chuẩn xác
+                  {t('expAskModalSub')}
                 </p>
               </div>
               <button
@@ -1190,14 +1198,14 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
 
               <div>
                 <label className="font-bold block mb-1 text-zinc-700 dark:text-zinc-300">
-                  Tiêu đề câu hỏi *
+                  {t('expAskTitleLabel')}
                 </label>
                 <input
                   type="text"
                   required
                   value={qaTitle}
                   onChange={e => setQaTitle(e.target.value)}
-                  placeholder="Ví dụ: Lá cà chua xuất hiện đốm vàng viền nâu sau mưa..."
+                  placeholder={t('expAskTitlePlaceholder')}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100"
                 />
               </div>
@@ -1205,16 +1213,16 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="font-bold block mb-1 text-zinc-700 dark:text-zinc-300">
-                    Chủ đề tư vấn
+                    {t('expAskTopicLabel')}
                   </label>
                   <select
                     value={qaCategory}
                     onChange={e => setQaCategory(e.target.value as ExpertQAQuestion['category'])}
                     className="w-full px-3 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100"
                   >
-                    {Object.entries(QA_CATEGORY_LABELS).map(([k, v]) => (
+                    {Object.entries(QA_CATEGORY_KEYS).map(([k, key]) => (
                       <option key={k} value={k}>
-                        {v}
+                        {t(key)}
                       </option>
                     ))}
                   </select>
@@ -1222,17 +1230,17 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
 
                 <div>
                   <label className="font-bold block mb-1 text-zinc-700 dark:text-zinc-300">
-                    Đính kèm cây từ Vườn (tùy chọn)
+                    {t('expAskAttachPlantLabel')}
                   </label>
                   <select
                     value={qaPlantId}
                     onChange={e => setQaPlantId(e.target.value)}
                     className="w-full px-3 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100"
                   >
-                    <option value="">-- Không đính kèm cây --</option>
+                    <option value="">{t('expAskNoPlant')}</option>
                     {plants.map(p => (
                       <option key={p.id} value={p.id}>
-                        {p.name} (Sức khỏe {p.healthScore}%)
+                        {t('expAskHealthOption', { name: p.name, score: p.healthScore })}
                       </option>
                     ))}
                   </select>
@@ -1241,7 +1249,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
 
               <div>
                 <label className="font-bold block mb-1.5 text-zinc-700 dark:text-zinc-300">
-                  Chọn chuyên gia giải đáp
+                  {t('expAskSelectExpert')}
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   {AGRI_EXPERTS.map(exp => (
@@ -1268,14 +1276,14 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
 
               <div>
                 <label className="font-bold block mb-1 text-zinc-700 dark:text-zinc-300">
-                  Mô tả chi tiết hiện trạng & lịch chăm sóc gần đây *
+                  {t('expAskContentLabel')}
                 </label>
                 <textarea
                   rows={4}
                   required
                   value={qaContent}
                   onChange={e => setQaContent(e.target.value)}
-                  placeholder="Mô tả triệu chứng lá/thân/rễ, loại đất trồng, phân bón đã dùng trong 14 ngày qua..."
+                  placeholder={t('expAskContentPlaceholder')}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100"
                 />
               </div>
@@ -1283,7 +1291,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
               <div className="flex items-center justify-between gap-3">
                 <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-200 font-bold cursor-pointer">
                   <ImageIcon className="w-4 h-4 text-emerald-600" />
-                  <span>{qaImage ? 'Đổi ảnh đính kèm' : 'Tải ảnh hiện trạng cây'}</span>
+                  <span>{qaImage ? t('expAskChangeImg') : t('expAskUploadImg')}</span>
                   <input type="file" accept="image/*" onChange={handleQaImageUpload} className="hidden" />
                 </label>
 
@@ -1299,7 +1307,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
                       onClick={() => setQaImage('')}
                       className="text-rose-500 text-[11px] font-bold cursor-pointer"
                     >
-                      Xóa
+                      {t('expAskRemoveImg')}
                     </button>
                   </div>
                 )}
@@ -1311,7 +1319,7 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
                   onClick={() => setShowAskModal(false)}
                   className="flex-1 py-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-bold cursor-pointer"
                 >
-                  Hủy
+                  {t('svcCancel')}
                 </button>
                 <button
                   type="submit"
@@ -1321,12 +1329,12 @@ export const ExpertConsultView: React.FC<ExpertConsultViewProps> = ({
                   {isSubmittingQA ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Đang gửi chuyên gia...</span>
+                      <span>{t('expAskSubmitting')}</span>
                     </>
                   ) : (
                     <>
                       <Send className="w-4 h-4" />
-                      <span>Gửi Câu Hỏi Ngay</span>
+                      <span>{t('expAskSubmitBtn')}</span>
                     </>
                   )}
                 </button>

@@ -33,18 +33,26 @@ import {
   Trash2,
   LogIn,
   Loader2,
-  X,
   Sprout,
   BookmarkCheck,
   Check,
   WifiOff,
-  Aperture,
-  SwitchCamera,
   CalendarClock,
   Smartphone,
   GitCompareArrows,
   Activity,
+  Sun,
+  Droplets,
+  Thermometer,
+  Plus,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
+import { PlantCameraModal } from './PlantCameraModal';
+import {
+  analyzePlantPhotoOffline,
+  saveOfflineScanAndEnqueue,
+} from '../utils/offlineOutbox';
 
 interface DiseaseDiagnosisViewProps {
   onGoToChatbot: (initialPrompt?: string) => void;
@@ -66,7 +74,23 @@ interface DiagnosisViewResult extends DiagnosisPayload {
   spreadRisk?: 'low' | 'medium' | 'high';
   quarantineRecommended?: boolean;
   urgencyLevel?: 'urgent' | 'monitor' | 'safe' | string;
+  immediateAction?: string;
+  firstAidTiming?: string;
   differentialDiagnoses?: DifferentialDiagnosis[];
+  scientificName?: string;
+  family?: string;
+  description?: string;
+  identifyingFeatures?: string[];
+  lightRequirement?: string;
+  waterRequirement?: string;
+  wateringFrequencyDays?: number;
+  soilType?: string;
+  temperature?: string;
+  humidity?: string;
+  fertilizerSchedule?: string;
+  careLevel?: string;
+  toxicity?: string;
+  quickTips?: string[];
 }
 
 type AffectedPartKey = 'whole' | 'leaf' | 'stem' | 'root' | 'flower_fruit';
@@ -74,25 +98,25 @@ type HistoryFilterKey = 'all' | 'active' | 'treating' | 'resolved';
 
 const SAMPLE_DISEASES = [
   {
-    title: 'Đốm Vòng & Thán Thư Lá',
-    crop: 'Cà chua / Rau ăn quả',
+    titleKey: 'diagSample1Title',
+    cropKey: 'diagSample1Crop',
     part: 'leaf' as AffectedPartKey,
     url: sampleLeafSpotImg,
-    note: 'Lá xuất hiện đốm tròn đồng tâm màu nâu sậm có viền vàng xung quanh.',
+    noteKey: 'diagSample1Note',
   },
   {
-    title: 'Bệnh Phấn Trắng Hại Lá',
-    crop: 'Bầu bí / Hoa hồng',
+    titleKey: 'diagSample2Title',
+    cropKey: 'diagSample2Crop',
     part: 'leaf' as AffectedPartKey,
     url: samplePowderyMildewImg,
-    note: 'Lớp phấn trắng như bột phủ trên bề mặt lá non và lá bánh tẻ.',
+    noteKey: 'diagSample2Note',
   },
   {
-    title: 'Rệp Sáp Phấn Trắng',
-    crop: 'Cây kiểng & Cây ăn trái',
+    titleKey: 'diagSample3Title',
+    cropKey: 'diagSample3Crop',
     part: 'stem' as AffectedPartKey,
     url: sampleMealybugPestImg,
-    note: 'Cụm trắng như bông bám dày ở nách lá và thân non, chồi chậm phát triển.',
+    noteKey: 'diagSample3Note',
   },
 ];
 
@@ -164,19 +188,29 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
   onGoToChatbot,
   onGoToLibrary,
 }) => {
-  const { plants, addCareLog, isOffline, language, t } = useApp();
+  const { plants, addPlant, addCareLog, isOffline, language, localeTag, t } = useApp();
   const { user, authReady, isSigningIn, signInWithGoogle } = useFirebaseAuth();
 
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [thumbnailPreview, setThumbnailPreview] = useState<string | undefined>(undefined);
-  const [affectedPart, setAffectedPart] = useState<AffectedPartKey>('whole');
+  const [affectedPart, setAffectedPart] = useState<AffectedPartKey>('leaf');
   const [farmerNotes, setFarmerNotes] = useState<string>('');
   const [linkedPlantId, setLinkedPlantId] = useState<string>('');
   const [isDiagnosing, setIsDiagnosing] = useState<boolean>(false);
   const [diagnosisError, setDiagnosisError] = useState<string | null>(null);
   const [diagnosisResult, setDiagnosisResult] = useState<DiagnosisViewResult | null>(null);
   const [savedCareLogDone, setSavedCareLogDone] = useState<boolean>(false);
+  const [addedPlantDone, setAddedPlantDone] = useState<boolean>(false);
   const [isDragging, setIsDragging] = useState<boolean>(false);
+  const [isSpeakingTreatment, setIsSpeakingTreatment] = useState<boolean>(false);
+  const [completedStepMap, setCompletedStepMap] = useState<Record<string, number[]>>(() => {
+    try {
+      const raw = localStorage.getItem('nongtro_diag_checklist_v1');
+      return raw ? (JSON.parse(raw) as Record<string, number[]>) : {};
+    } catch {
+      return {};
+    }
+  });
 
   // Firebase Firestore cloud history state
   const [cloudHistory, setCloudHistory] = useState<SavedDiseaseDiagnosis[]>([]);
@@ -189,15 +223,18 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
 
   // Live Camera Modal state
   const [showCameraModal, setShowCameraModal] = useState<boolean>(false);
-  const [cameraError, setCameraError] = useState<string | null>(null);
-  const [isCameraReady, setIsCameraReady] = useState<boolean>(false);
-  const [cameraFacing, setCameraFacing] = useState<'environment' | 'user'>('environment');
-  const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
   const [treatmentScheduled, setTreatmentScheduled] = useState<boolean>(false);
-  const videoRef = useRef<HTMLVideoElement>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const nativeCameraInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!authReady || !user) {
@@ -213,79 +250,74 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
       },
       err => {
         console.error('Diagnoses subscription error:', err);
-        setCloudError('Không thể đồng bộ lịch sử chẩn đoán từ Firebase Firestore.');
+        setCloudError(t('diagCloudSyncErr'));
       }
     );
     return () => unsub();
   }, [authReady, user]);
 
-  const stopCameraStream = () => {
-    if (cameraStream) {
-      cameraStream.getTracks().forEach(track => track.stop());
-      setCameraStream(null);
+  const stopSpeechPlayback = () => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
     }
-    setIsCameraReady(false);
+    setIsSpeakingTreatment(false);
   };
 
-  useEffect(() => {
-    if (showCameraModal && cameraStream && videoRef.current) {
-      videoRef.current.srcObject = cameraStream;
-      videoRef.current.play().catch(() => {});
-    }
-  }, [showCameraModal, cameraStream]);
-
-  useEffect(() => {
-    return () => {
-      if (cameraStream) {
-        cameraStream.getTracks().forEach(track => track.stop());
-      }
-    };
-  }, [cameraStream]);
-
-  const startCameraWithFacing = async (facing: 'environment' | 'user') => {
-    setCameraError(null);
-    setIsCameraReady(false);
-    if (cameraStream) {
-      cameraStream.getTracks().forEach(track => track.stop());
-      setCameraStream(null);
-    }
-
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setCameraError('Trình duyệt không hỗ trợ truy cập camera trực tiếp. Bạn có thể dùng Camera Thiết Bị hoặc Chọn Từ Thư Viện.');
+  const handleToggleSpeakTreatment = (result: DiagnosisViewResult) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (isSpeakingTreatment) {
+      stopSpeechPlayback();
       return;
     }
 
-    try {
-      let stream: MediaStream;
+    const stepSummary = (result.treatmentSteps || [])
+      .slice(0, 3)
+      .map(s => `${s.stepNumber}. ${s.title}: ${s.detail}`)
+      .join('. ');
+
+    const spokenLines = [
+      `${result.plantName}. ${result.diseaseName}.`,
+      result.immediateAction || '',
+      stepSummary,
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(spokenLines);
+    utterance.lang = localeTag;
+    utterance.rate = 0.98;
+    utterance.onend = () => setIsSpeakingTreatment(false);
+    utterance.onerror = () => setIsSpeakingTreatment(false);
+    setIsSpeakingTreatment(true);
+    window.speechSynthesis.speak(utterance);
+  };
+
+  const activeChecklistKey = diagnosisResult
+    ? savedCloudId || `${diagnosisResult.plantName}::${diagnosisResult.diseaseName}`
+    : '';
+  const activeCompletedSteps = activeChecklistKey ? completedStepMap[activeChecklistKey] || [] : [];
+
+  const handleToggleTreatmentStep = (stepNum: number) => {
+    if (!activeChecklistKey) return;
+    setCompletedStepMap(prev => {
+      const current = prev[activeChecklistKey] || [];
+      const exists = current.includes(stepNum);
+      const nextList = exists ? current.filter(n => n !== stepNum) : [...current, stepNum];
+      const next = { ...prev, [activeChecklistKey]: nextList };
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 960 } },
-          audio: false,
-        });
-      } catch {
-        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-      }
-      setCameraStream(stream);
-    } catch {
-      setCameraError('Không thể mở camera (chưa cấp quyền hoặc bị chặn). Vui lòng dùng Camera Thiết Bị hoặc Chọn Từ Thư Viện.');
-    }
+        localStorage.setItem('nongtro_diag_checklist_v1', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
   };
 
-  const openLiveCamera = async () => {
+  const openLiveCamera = () => {
     setShowCameraModal(true);
-    await startCameraWithFacing(cameraFacing);
-  };
-
-  const handleFlipCamera = async () => {
-    const nextFacing = cameraFacing === 'environment' ? 'user' : 'environment';
-    setCameraFacing(nextFacing);
-    await startCameraWithFacing(nextFacing);
   };
 
   const closeLiveCamera = () => {
-    stopCameraStream();
     setShowCameraModal(false);
-    setCameraError(null);
   };
 
   const runDiagnosis = async (
@@ -304,7 +336,9 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
     setDiagnosisError(null);
     setSavedCloudId(null);
     setSavedCareLogDone(false);
+    setAddedPlantDone(false);
     setTreatmentScheduled(false);
+    stopSpeechPlayback();
 
     const linkedPlant = plants.find(p => p.id === linkedPlantId);
 
@@ -314,12 +348,12 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
 
       if (!targetImage.startsWith('data:')) {
         const res = await fetch(targetImage);
-        if (!res.ok) throw new Error('Không thể tải ảnh mẫu để phân tích.');
+        if (!res.ok) throw new Error(t('diagLoadSampleErr'));
         const blob = await res.blob();
         const rawUrl = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader();
           reader.onloadend = () => resolve(String(reader.result));
-          reader.onerror = () => reject(new Error('Lỗi đọc dữ liệu ảnh'));
+          reader.onerror = () => reject(new Error(t('diagReadImgErr')));
           reader.readAsDataURL(blob);
         });
         const prepared = await prepareDiagnosisImageDataUrl(rawUrl, 1280, 0.88);
@@ -331,66 +365,81 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
         }
       }
 
-      if (isOffline) {
-        const offlineFallback: DiagnosisViewResult = {
+      const runOfflineDiagnosisFlow = async (imageForScan: string, thumbUrl?: string) => {
+        const partLabel = partOptions.find(p => p.key === activePart)?.label || t('diagnosisPartWhole');
+        const combinedHint = [linkedPlant?.name, activeNotes].filter(Boolean).join(' · ');
+        const screening = await analyzePlantPhotoOffline(
+          imageForScan,
+          partLabel,
+          language,
+          combinedHint
+        );
+
+        const offlineResult: DiagnosisViewResult = {
+          plantId: linkedPlantId || undefined,
+          plantName: linkedPlant?.name || screening.name,
+          scientificName: linkedPlant?.scientificName || screening.scientificName,
+          family: screening.family,
+          description: screening.description,
+          lightRequirement: screening.lightRequirement,
+          waterRequirement: screening.waterRequirement,
+          wateringFrequencyDays: screening.wateringFrequencyDays,
+          soilType: screening.soilType,
+          temperature: screening.temperature,
+          humidity: screening.humidity,
+          fertilizerSchedule: screening.fertilizerSchedule,
+          careLevel: screening.careLevel,
+          toxicity: screening.toxicity,
+          quickTips: screening.quickTips,
+          diseaseName: screening.diseaseName,
+          pathogenType: screening.pathogenType,
+          severity: screening.severity,
+          confidence: screening.confidence,
+          isHealthy: screening.isHealthy,
+          affectedAreaPercent: screening.affectedAreaPercent,
+          spreadRisk: screening.spreadRisk,
+          quarantineRecommended: screening.quarantineRecommended,
+          urgencyLevel: screening.urgencyLevel,
+          immediateAction: screening.immediateAction,
+          firstAidTiming: screening.firstAidTiming,
+          impactAssessment: screening.impactAssessment,
+          causes: screening.causes,
+          symptoms: screening.symptoms,
+          differentialDiagnoses: screening.differentialDiagnoses,
+          treatmentSteps: screening.treatmentSteps,
+          organicTreatment: screening.organicTreatment,
+          chemicalTreatment: screening.chemicalTreatment,
+          prevention: screening.prevention,
+          followUpDays: screening.followUpDays,
           isPlantDetected: true,
-          plantName: linkedPlant?.name || 'Cà Chua / Cây Trồng Vườn',
-          diseaseName: 'Nghi ngờ Bệnh Đốm Lá Nấm & Cháy Mép Lá (Phân tích ngoại tuyến)',
-          pathogenType: 'Nấm',
-          severity: 'Trung bình',
-          confidence: 78,
-          isHealthy: false,
-          affectedAreaPercent: 25,
-          spreadRisk: 'medium',
-          quarantineRecommended: true,
-          urgencyLevel: 'monitor',
-          impactAssessment:
-            'Bệnh làm giảm khả năng quang hợp ở tầng lá dưới và có thể lây lan nhanh qua nước tưới nếu độ ẩm cao kéo dài.',
-          symptoms: [
-            'Vết đốm nâu hoặc vàng úa xuất hiện trên phiến lá trưởng thành',
-            'Mép lá có dấu hiệu khô giòn, lan nhanh khi ẩm độ cao',
-          ],
-          causes:
-            'Chế độ ngoại tuyến đang bật — phân tích sơ bộ dựa trên dữ liệu bệnh phổ biến khi ẩm độ cao hoặc đất thoát nước kém.',
-          treatmentSteps: [
-            {
-              stepNumber: 1,
-              title: 'Cắt tỉa & cách ly lá bệnh',
-              detail: 'Dùng kéo đã sát khuẩn cồn cắt bỏ lá đốm nặng để ngăn bào tử phát tán.',
-              timing: 'Ngay hôm nay',
-            },
-            {
-              stepNumber: 2,
-              title: 'Phun chế phẩm sinh học',
-              detail: 'Phun nấm đối kháng Trichoderma hoặc dầu Neem ép lạnh (5ml/1 lít nước) vào chiều mát.',
-              timing: 'Ngày 1 & Ngày 5',
-            },
-            {
-              stepNumber: 3,
-              title: 'Điều chỉnh tưới & kiểm tra lại',
-              detail: 'Chỉ tưới vào gốc buổi sáng, tránh ướt tán lá qua đêm rồi kết nối mạng để AI kiểm tra lại.',
-              timing: 'Trong 5 ngày tới',
-            },
-          ],
-          organicTreatment: [
-            'Cắt bỏ lá bệnh phía dưới và tiêu hủy xa khu vực trồng.',
-            'Phun Trichoderma hoặc dung dịch dầu Neem sinh học vào chiều mát.',
-          ],
-          chemicalTreatment: [
-            'Nếu bệnh lan rộng >30% tán lá: Cân nhắc Mancozeb hoặc Azoxystrobin đúng liều khuyến cáo và tuân thủ thời gian cách ly.',
-          ],
-          prevention: [
-            'Không tưới phun lên lá vào chiều tối, giữ tán cây thông thoáng.',
-            'Sát khuẩn kéo cắt tỉa bằng cồn 70° sau khi xử lý cây bệnh.',
-            'Kết nối lại Internet để chạy chẩn đoán thị giác AI chính xác hơn.',
-          ],
-          followUpDays: 5,
         };
-        setDiagnosisResult(offlineFallback);
+        setDiagnosisResult(offlineResult);
+
+        let queueImage = imageForScan;
+        if (queueImage.startsWith('data:') && queueImage.length > 220000) {
+          try {
+            const compact = await prepareDiagnosisImageDataUrl(queueImage, 640, 0.65);
+            queueImage = compact.dataUrl;
+          } catch {}
+        }
+        if (queueImage.startsWith('data:')) {
+          await saveOfflineScanAndEnqueue({
+            imageBase64: queueImage,
+            thumbnailDataUrl: thumbUrl,
+            focusPart: partLabel,
+            userHint: combinedHint || undefined,
+            language,
+            screening,
+          });
+        }
+      };
+
+      if (isOffline) {
+        await runOfflineDiagnosisFlow(base64Data, thumbForCloud);
         return;
       }
 
-      const response = await fetch('/api/gemini/diagnose', {
+      const response = await fetch('/api/gemini/plant-vision', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -410,51 +459,84 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
 
       const data = await response.json();
       if (!response.ok) {
-        throw new Error(data?.error || 'Máy chủ AI không thể xử lý ảnh lúc này.');
+        throw new Error(data?.error || t('diagServerErr'));
       }
 
       if (!data.result) {
-        throw new Error('Dữ liệu chẩn đoán trả về không đầy đủ.');
+        throw new Error(t('diagIncompleteErr'));
       }
 
-      const parsedResult: DiagnosisViewResult = {
-        isPlantDetected: data.result.isPlantDetected !== false,
-        unclearReason: data.result.unclearReason || '',
-        plantName: data.result.plantName || linkedPlant?.name || 'Cây trồng',
-        diseaseName: data.result.diseaseName || 'Cần theo dõi thêm',
-        pathogenType: data.result.pathogenType || 'Nấm',
+      const resolvedPlantName = data.result.plantName || data.result.name || linkedPlant?.name || t('diagDefaultPlant');
+      const normalizedAffectedArea =
+        typeof data.result.affectedAreaPercent === 'number'
+          ? data.result.affectedAreaPercent
+          : Boolean(data.result.isHealthy)
+          ? 0
+          : 20;
+      const normalizedSpreadRisk: 'low' | 'medium' | 'high' =
+        data.result.spreadRisk === 'high' || data.result.spreadRisk === 'low'
+          ? data.result.spreadRisk
+          : 'medium';
+      const resolvedSciName = data.result.scientificName || linkedPlant?.scientificName || '';
+      const resolvedImmediateAction =
+        String(data.result.immediateAction || '').trim() ||
+        (Array.isArray(data.result.treatmentSteps) && data.result.treatmentSteps[0]?.detail) ||
+        (Array.isArray(data.result.organicTreatment) && data.result.organicTreatment[0]) ||
+        '';
+      const resolvedFirstAidTiming =
+        String(data.result.firstAidTiming || '').trim() ||
+        (Array.isArray(data.result.treatmentSteps) && data.result.treatmentSteps[0]?.timing) ||
+        '';
+
+      const firestorePayload: DiagnosisPayload = {
+        plantId: linkedPlantId || undefined,
+        plantName: resolvedPlantName,
+        scientificName: resolvedSciName || undefined,
+        diseaseName: data.result.diseaseName || t('diagMonitorMore'),
+        pathogenType: data.result.pathogenType || t('diagOfflinePathogen'),
         severity: data.result.severity || 'Trung bình',
         confidence: Number(data.result.confidence) || 85,
         isHealthy: Boolean(data.result.isHealthy),
-        affectedAreaPercent:
-          typeof data.result.affectedAreaPercent === 'number'
-            ? data.result.affectedAreaPercent
-            : Boolean(data.result.isHealthy)
-            ? 0
-            : 20,
-        impactAssessment: data.result.impactAssessment || '',
-        spreadRisk:
-          data.result.spreadRisk === 'high' || data.result.spreadRisk === 'low'
-            ? data.result.spreadRisk
-            : 'medium',
-        quarantineRecommended: Boolean(data.result.quarantineRecommended),
-        urgencyLevel: data.result.urgencyLevel,
-        symptoms: Array.isArray(data.result.symptoms) ? data.result.symptoms : [],
+        affectedAreaPercent: normalizedAffectedArea,
+        spreadRisk: normalizedSpreadRisk,
+        quarantineRecommended: Boolean(data.result.quarantineRecommended) && !Boolean(data.result.isHealthy),
+        immediateAction: resolvedImmediateAction || undefined,
+        firstAidTiming: resolvedFirstAidTiming || undefined,
         causes: data.result.causes || '',
+        symptoms: Array.isArray(data.result.symptoms) ? data.result.symptoms : [],
+        treatmentSteps: Array.isArray(data.result.treatmentSteps) ? data.result.treatmentSteps : undefined,
+        organicTreatment: Array.isArray(data.result.organicTreatment) ? data.result.organicTreatment : [],
+        chemicalTreatment: Array.isArray(data.result.chemicalTreatment) ? data.result.chemicalTreatment : [],
+        prevention: Array.isArray(data.result.prevention) ? data.result.prevention : [],
+        lightRequirement: data.result.lightRequirement || undefined,
+        waterRequirement: data.result.waterRequirement || undefined,
+        wateringFrequencyDays: Number(data.result.wateringFrequencyDays) || 2,
+        soilType: data.result.soilType || undefined,
+        fertilizerSchedule: data.result.fertilizerSchedule || undefined,
+        farmerNotes: activeNotes || undefined,
+        thumbnailDataUrl: thumbForCloud,
+        followUpDays: Number(data.result.followUpDays) || 5,
+      };
+
+      const parsedResult: DiagnosisViewResult = {
+        ...firestorePayload,
+        isPlantDetected: data.result.isPlantDetected !== false && data.result.isPlant !== false,
+        unclearReason: data.result.unclearReason || '',
+        impactAssessment: data.result.impactAssessment || '',
+        urgencyLevel: data.result.urgencyLevel,
         differentialDiagnoses: Array.isArray(data.result.differentialDiagnoses)
           ? data.result.differentialDiagnoses
           : [],
-        treatmentSteps: Array.isArray(data.result.treatmentSteps)
-          ? data.result.treatmentSteps
-          : undefined,
-        organicTreatment: Array.isArray(data.result.organicTreatment)
-          ? data.result.organicTreatment
+        family: data.result.family || '',
+        description: data.result.description || '',
+        identifyingFeatures: Array.isArray(data.result.identifyingFeatures)
+          ? data.result.identifyingFeatures
           : [],
-        chemicalTreatment: Array.isArray(data.result.chemicalTreatment)
-          ? data.result.chemicalTreatment
-          : [],
-        prevention: Array.isArray(data.result.prevention) ? data.result.prevention : [],
-        followUpDays: Number(data.result.followUpDays) || 5,
+        temperature: data.result.temperature || '',
+        humidity: data.result.humidity || '',
+        careLevel: data.result.careLevel || '',
+        toxicity: data.result.toxicity || '',
+        quickTips: Array.isArray(data.result.quickTips) ? data.result.quickTips : [],
       };
 
       setDiagnosisResult(parsedResult);
@@ -462,24 +544,17 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
       if (user && parsedResult.isPlantDetected !== false) {
         setIsSavingCloud(true);
         try {
-          const id = await saveDiagnosisToFirestore(user, {
-            ...parsedResult,
-            plantId: linkedPlantId || undefined,
-            farmerNotes: activeNotes || undefined,
-            thumbnailDataUrl: thumbForCloud,
-          });
+          const id = await saveDiagnosisToFirestore(user, firestorePayload);
           setSavedCloudId(id);
         } catch (cloudErr) {
           console.warn('Auto-save to Firestore failed:', cloudErr);
-          setCloudError('Chẩn đoán thành công nhưng không thể tự động lưu vào Firebase.');
+          setCloudError(t('diagCloudAutoSaveErr'));
         } finally {
           setIsSavingCloud(false);
         }
       }
     } catch (err: any) {
-      setDiagnosisError(
-        err?.message || 'Không thể phân tích ảnh lúc này. Vui lòng thử lại với ảnh rõ nét hơn.'
-      );
+      setDiagnosisError(err?.message || t('diagAnalyzeFallbackErr'));
     } finally {
       setIsDiagnosing(false);
     }
@@ -503,33 +578,14 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
     setSavedCareLogDone(false);
     setTreatmentScheduled(false);
 
-    if (autoAnalyze && !isOffline) {
+    if (autoAnalyze) {
       await runDiagnosis(preparedAi.dataUrl, farmerNotes, affectedPart, validThumb);
     }
   };
 
-  const captureFromCamera = async () => {
-    const video = videoRef.current;
-    if (!video || !isCameraReady || video.videoWidth === 0 || video.videoHeight === 0) {
-      setCameraError(t('identifyCameraWait'));
-      return;
-    }
-    const w = video.videoWidth;
-    const h = video.videoHeight;
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.drawImage(video, 0, 0, w, h);
-    const rawDataUrl = canvas.toDataURL('image/jpeg', 0.92);
-    closeLiveCamera();
-    await handlePreparedImage(rawDataUrl, true);
-  };
-
   const processSelectedFile = (file: File) => {
     if (!file.type.startsWith('image/')) {
-      setDiagnosisError('Vui lòng chọn tệp hình ảnh hợp lệ (JPG, PNG, WebP...).');
+      setDiagnosisError(t('diagInvalidImageFile'));
       return;
     }
     const reader = new FileReader();
@@ -569,16 +625,17 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
   };
 
   const handleSelectSample = async (sample: typeof SAMPLE_DISEASES[0]) => {
+    const sampleNote = t(sample.noteKey);
     setSelectedImage(sample.url);
     setThumbnailPreview(undefined);
-    setFarmerNotes(sample.note);
+    setFarmerNotes(sampleNote);
     setAffectedPart(sample.part);
     setDiagnosisResult(null);
     setDiagnosisError(null);
     setSavedCloudId(null);
     setSavedCareLogDone(false);
     setTreatmentScheduled(false);
-    await runDiagnosis(sample.url, sample.note, sample.part);
+    await runDiagnosis(sample.url, sampleNote, sample.part);
   };
 
   const handleSaveToCloud = async (resultToSave: DiagnosisViewResult) => {
@@ -587,18 +644,90 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
     setCloudError(null);
     try {
       const id = await saveDiagnosisToFirestore(user, {
-        ...resultToSave,
         plantId: linkedPlantId || undefined,
+        plantName: resultToSave.plantName,
+        scientificName: resultToSave.scientificName,
+        diseaseName: resultToSave.diseaseName,
+        pathogenType: resultToSave.pathogenType,
+        severity: resultToSave.severity,
+        confidence: resultToSave.confidence,
+        isHealthy: resultToSave.isHealthy,
+        affectedAreaPercent: resultToSave.affectedAreaPercent,
+        spreadRisk: resultToSave.spreadRisk,
+        quarantineRecommended: resultToSave.quarantineRecommended,
+        immediateAction: resultToSave.immediateAction,
+        firstAidTiming: resultToSave.firstAidTiming,
+        causes: resultToSave.causes,
+        symptoms: resultToSave.symptoms,
+        treatmentSteps: resultToSave.treatmentSteps,
+        organicTreatment: resultToSave.organicTreatment,
+        chemicalTreatment: resultToSave.chemicalTreatment,
+        prevention: resultToSave.prevention,
+        lightRequirement: resultToSave.lightRequirement,
+        waterRequirement: resultToSave.waterRequirement,
+        wateringFrequencyDays: resultToSave.wateringFrequencyDays,
+        soilType: resultToSave.soilType,
+        fertilizerSchedule: resultToSave.fertilizerSchedule,
         farmerNotes: farmerNotes || undefined,
         thumbnailDataUrl: thumbnailPreview,
+        followUpDays: resultToSave.followUpDays,
       });
       setSavedCloudId(id);
     } catch (err) {
       console.error('Error saving diagnosis to Firestore:', err);
-      setCloudError('Không thể lưu kết quả lên Firebase Firestore. Vui lòng thử lại.');
+      setCloudError(t('diagCloudSaveErr'));
     } finally {
       setIsSavingCloud(false);
     }
+  };
+
+  const inferCategory = (name: string): 'indoor' | 'vegetable' | 'fruit' | 'flower' | 'herb' | 'bonsai' => {
+    const lower = name.toLowerCase();
+    if (lower.includes('cà chua') || lower.includes('ớt') || lower.includes('rau') || lower.includes('cải') || lower.includes('tomato') || lower.includes('chili')) {
+      return 'vegetable';
+    }
+    if (lower.includes('sầu riêng') || lower.includes('xoài') || lower.includes('bưởi') || lower.includes('cam') || lower.includes('chanh') || lower.includes('durian') || lower.includes('mango')) {
+      return 'fruit';
+    }
+    if (lower.includes('hoa') || lower.includes('hồng') || lower.includes('lan') || lower.includes('rose') || lower.includes('orchid')) {
+      return 'flower';
+    }
+    if (lower.includes('bạc hà') || lower.includes('húng') || lower.includes('sả') || lower.includes('mint') || lower.includes('basil')) {
+      return 'herb';
+    }
+    if (lower.includes('bonsai') || lower.includes('mai')) {
+      return 'bonsai';
+    }
+    return 'indoor';
+  };
+
+  const handleAddDiagnosedPlantToGarden = () => {
+    if (!diagnosisResult || addedPlantDone) return;
+    addPlant({
+      name: diagnosisResult.plantName || t('diagNewPlantDefault'),
+      scientificName: diagnosisResult.scientificName || 'Plantae',
+      category: inferCategory(diagnosisResult.plantName || ''),
+      imageUrl: selectedImage || sampleLeafSpotImg,
+      wateringFrequencyDays: Math.max(1, Number(diagnosisResult.wateringFrequencyDays) || 2),
+      lastWatered: new Date().toISOString(),
+      sunlight: /trực tiếp|direct|full/i.test(diagnosisResult.lightRequirement || '') ? 'full_sun' : 'partial_sun',
+      soilType: diagnosisResult.soilType || t('diagDefaultSoil'),
+      difficulty:
+        /khó|hard|difficult/i.test(diagnosisResult.careLevel || '')
+          ? 'hard'
+          : /trung bình|medium|moderate/i.test(diagnosisResult.careLevel || '')
+          ? 'medium'
+          : 'easy',
+      healthScore: diagnosisResult.isHealthy
+        ? 95
+        : Math.max(45, 100 - Math.round((diagnosisResult.affectedAreaPercent || 20) * 0.8)),
+      soilMoisturePercent: 60,
+      minMoistureThreshold: 45,
+      maxMoistureThreshold: 78,
+      location: t('diagMainGarden'),
+      notes: diagnosisResult.description || t('diagDefaultNotes', { disease: diagnosisResult.diseaseName }),
+    });
+    setAddedPlantDone(true);
   };
 
   const handleSaveTreatmentToGardenLog = () => {
@@ -611,7 +740,7 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
     addCareLog(linkedPlantId, {
       date: new Date().toISOString(),
       type: 'pest_control',
-      notes: `[AI Chẩn đoán: ${diagnosisResult.diseaseName}] ${summarySteps}`,
+      notes: t('diagCareLogPrefix', { disease: diagnosisResult.diseaseName, steps: summarySteps }),
     });
     setSavedCareLogDone(true);
   };
@@ -619,25 +748,35 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
   const handleScheduleFollowUpTreatment = async () => {
     if (!diagnosisResult || treatmentScheduled) return;
     const payload = {
-      plantName: diagnosisResult.plantName || 'Cây cần điều trị',
+      plantName: diagnosisResult.plantName || t('diagTreatPlantDefault'),
       plantCategory: 'indoor',
-      location: 'Khu vực cách ly / Vườn chính',
+      location: t('diagQuarantineLoc'),
       sunlight: 'partial_sun',
       wateringFrequencyDays: 2,
       fertilizingFrequencyDays: 14,
       pruningFrequencyDays: 14,
       pestCheckFrequencyDays: Math.max(2, Math.min(14, Number(diagnosisResult.followUpDays) || 3)),
-      recommendedWaterAmount: 'Tưới gốc buổi sáng, tránh làm ướt lá',
-      recommendedFertilizer: 'Bổ sung Trichoderma & vi sinh phục hồi rễ',
-      pruningInstructions: diagnosisResult.organicTreatment?.[0] || 'Tỉa lá bệnh và cách ly',
-      specialCareNotes: `[Theo dõi bệnh: ${diagnosisResult.diseaseName}] ${diagnosisResult.causes || ''}`.slice(0, 280),
+      recommendedWaterAmount: t('diagDefaultWaterTreat'),
+      recommendedFertilizer: t('diagDefaultFertTreat'),
+      pruningInstructions: diagnosisResult.organicTreatment?.[0] || t('diagDefaultPruneTreat'),
+      specialCareNotes: t('diagScheduleNotePrefix', {
+        disease: diagnosisResult.diseaseName,
+        causes: diagnosisResult.causes || '',
+      }).slice(0, 280),
       notificationEnabled: true,
       notificationTime: '07:00',
     };
     try {
+      let authHeader: Record<string, string> = { 'x-user-id': 'current_farmer' };
+      if (user) {
+        try {
+          const token = await user.getIdToken();
+          authHeader = { Authorization: `Bearer ${token}` };
+        } catch {}
+      }
       const res = await fetch('/api/care-plans', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-user-id': 'current_farmer' },
+        headers: { 'Content-Type': 'application/json', ...authHeader },
         body: JSON.stringify(payload),
       });
       if (!res.ok) throw new Error('fallback');
@@ -659,7 +798,7 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
     try {
       await updateDiagnosisStatusInFirestore(item.id, nextStatus, item.farmerNotes);
     } catch {
-      setCloudError('Không thể cập nhật trạng thái điều trị trên Firebase.');
+      setCloudError(t('diagCloudUpdateErr'));
     }
   };
 
@@ -671,7 +810,7 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
         setSavedCloudId(null);
       }
     } catch {
-      setCloudError('Không thể xóa hồ sơ trên Firebase.');
+      setCloudError(t('diagCloudDeleteErr'));
     }
   };
 
@@ -760,9 +899,16 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
 
         {/* Affected Plant Part Segmented Control */}
         <div className="space-y-2">
-          <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-            {t('diagnosisPartLabel')}
-          </label>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300">
+              {t('diagnosisPartLabel')}
+            </label>
+            {affectedPart === 'leaf' && (
+              <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                {t('diagLeafGuideHint')}
+              </span>
+            )}
+          </div>
           <div className="flex flex-wrap items-center gap-1.5 p-1 bg-zinc-100 dark:bg-zinc-800/80 rounded-xl w-fit">
             {partOptions.map(opt => (
               <button
@@ -832,12 +978,12 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
           </div>
         ) : (
           <div className="space-y-4">
-            <div className="relative rounded-2xl overflow-hidden max-h-80 w-full bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700">
+            <div className="relative rounded-2xl overflow-hidden max-h-96 min-h-[240px] w-full bg-zinc-950/90 border border-zinc-200 dark:border-zinc-700 flex items-center justify-center">
               <img
                 src={selectedImage}
                 alt={t('diagnosisResult')}
                 referrerPolicy="no-referrer"
-                className="w-full h-80 object-cover"
+                className="w-full max-h-96 object-contain"
               />
               <div className="absolute top-3 right-3 flex items-center gap-2">
                 <button
@@ -851,6 +997,7 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    stopSpeechPlayback();
                     setSelectedImage(null);
                     setThumbnailPreview(undefined);
                     setDiagnosisResult(null);
@@ -914,6 +1061,20 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
               </div>
             )}
 
+            {isDiagnosing && (
+              <div className="rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 p-4 flex items-center gap-3">
+                <Loader2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 animate-spin shrink-0" />
+                <div className="space-y-0.5 text-xs">
+                  <div className="font-bold text-emerald-950 dark:text-emerald-200">
+                    {t('diagProgressTitle')}
+                  </div>
+                  <p className="text-emerald-800 dark:text-emerald-300">
+                    {t('diagProgressDesc')}
+                  </p>
+                </div>
+              </div>
+            )}
+
             <div className="flex justify-center">
               <button
                 type="button"
@@ -954,7 +1115,7 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
                 {!failedImages[`sample-${idx}`] ? (
                   <img
                     src={sample.url}
-                    alt={sample.title}
+                    alt={t(sample.titleKey)}
                     referrerPolicy="no-referrer"
                     onError={() => setFailedImages(prev => ({ ...prev, [`sample-${idx}`]: true }))}
                     className="w-12 h-12 rounded-lg object-cover shrink-0"
@@ -966,9 +1127,9 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
                 )}
                 <div className="min-w-0">
                   <div className="text-xs font-bold text-zinc-800 dark:text-zinc-200 group-hover:text-rose-600 truncate">
-                    {sample.title}
+                    {t(sample.titleKey)}
                   </div>
-                  <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">{sample.crop}</div>
+                  <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">{t(sample.cropKey)}</div>
                 </div>
               </button>
             ))}
@@ -1010,16 +1171,27 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
                 <span aria-hidden="true">·</span>
                 <span className="font-semibold text-zinc-800 dark:text-zinc-200">
                   {diagnosisResult.plantName}
+                  {diagnosisResult.scientificName ? (
+                    <span className="italic font-normal text-zinc-500 dark:text-zinc-400">
+                      {' '}({diagnosisResult.scientificName})
+                    </span>
+                  ) : null}
                 </span>
+                {diagnosisResult.family ? (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>{diagnosisResult.family}</span>
+                  </>
+                ) : null}
                 <span aria-hidden="true">·</span>
                 <span className="tabular-nums">
-                  {t('identifyConfidence').replace('{{pct}}', String(diagnosisResult.confidence))}
+                  {t('identifyConfidence', { pct: diagnosisResult.confidence })}
                 </span>
                 {diagnosisResult.followUpDays ? (
                   <>
                     <span aria-hidden="true">·</span>
                     <span className="tabular-nums">
-                      Kiểm tra lại sau {diagnosisResult.followUpDays} ngày
+                      {t('diagFollowUpInDays', { days: diagnosisResult.followUpDays })}
                     </span>
                   </>
                 ) : null}
@@ -1045,15 +1217,31 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
                   className="min-h-[40px] px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap"
                 >
                   {isSavingCloud ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Cloud className="w-3.5 h-3.5" />}
-                  <span>Lưu Đám Mây</span>
+                  <span>{t('diagSaveCloudBtn')}</span>
                 </button>
               )}
 
               {savedCloudId && (
                 <div className="min-h-[40px] px-3 py-2 rounded-xl border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 font-semibold text-xs flex items-center gap-1.5 whitespace-nowrap">
                   <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Đã lưu Firebase</span>
+                  <span>{t('diagSavedFirebaseBadge')}</span>
                 </div>
+              )}
+
+              {!linkedPlantId && diagnosisResult.isPlantDetected !== false && (
+                <button
+                  type="button"
+                  disabled={addedPlantDone}
+                  onClick={handleAddDiagnosedPlantToGarden}
+                  className={`min-h-[40px] px-3.5 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                    addedPlantDone
+                      ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                      : 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 hover:bg-zinc-800 dark:hover:bg-zinc-200'
+                  }`}
+                >
+                  {addedPlantDone ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                  <span>{addedPlantDone ? t('visionAddPlantSuccess') : t('visionAddPlantBtn')}</span>
+                </button>
               )}
 
               {linkedPlantId && (
@@ -1068,7 +1256,7 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
                   }`}
                 >
                   {savedCareLogDone ? <Check className="w-3.5 h-3.5" /> : <BookmarkCheck className="w-3.5 h-3.5" />}
-                  <span>{savedCareLogDone ? 'Đã ghi nhật ký vườn' : 'Lưu vào Nhật Ký Cây'}</span>
+                  <span>{savedCareLogDone ? t('diagCareLogSaved') : t('diagSaveCareLog')}</span>
                 </button>
               )}
 
@@ -1084,7 +1272,7 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
                   }`}
                 >
                   <CalendarClock className="w-3.5 h-3.5" />
-                  <span>{treatmentScheduled ? 'Đã lên lịch trị bệnh' : 'Lên Lịch Theo Dõi Trị Bệnh'}</span>
+                  <span>{treatmentScheduled ? t('diagTreatScheduledDone') : t('diagScheduleTreatBtn')}</span>
                 </button>
               )}
 
@@ -1092,13 +1280,17 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
                 type="button"
                 onClick={() =>
                   onGoToChatbot(
-                    `Cây ${diagnosisResult.plantName} của tôi bị ${diagnosisResult.diseaseName} (mức độ ${diagnosisResult.severity}). Xin bác sĩ tư vấn chi tiết cách chữa trị an toàn tại nhà!`
+                    t('diagAskDrPrompt', {
+                      plant: diagnosisResult.plantName,
+                      disease: diagnosisResult.diseaseName,
+                      severity: diagnosisResult.severity,
+                    })
                   )
                 }
                 className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-600 text-white font-bold text-xs flex items-center gap-1.5 hover:bg-emerald-700 cursor-pointer whitespace-nowrap"
               >
                 <MessageCircle className="w-3.5 h-3.5" />
-                <span>Hỏi Bác Sĩ AI</span>
+                <span>{t('diagAskDoctorBtn')}</span>
               </button>
 
               <button
@@ -1107,8 +1299,104 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
                 className="min-h-[40px] px-3.5 py-2 rounded-xl border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 font-bold text-xs flex items-center gap-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer whitespace-nowrap"
               >
                 <BookOpen className="w-3.5 h-3.5" />
-                <span>Tra Thư Viện</span>
+                <span>{t('diagOpenLibraryBtn')}</span>
               </button>
+            </div>
+          </div>
+
+          {/* 3-Pillar Unified Snapshot: Identified Plant · Disease Name · Immediate Treatment */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="p-4 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 space-y-1.5">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+                <Sprout className="w-4 h-4 shrink-0" />
+                <span>{t('visionSummaryPlantLabel')}</span>
+              </div>
+              <div className="text-sm sm:text-base font-bold text-zinc-900 dark:text-zinc-100 leading-snug">
+                {diagnosisResult.plantName}
+              </div>
+              <div className="text-[11px] text-zinc-600 dark:text-zinc-400 flex flex-wrap items-center gap-x-1.5">
+                {diagnosisResult.scientificName && (
+                  <span className="italic">{diagnosisResult.scientificName}</span>
+                )}
+                {diagnosisResult.family && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>{diagnosisResult.family}</span>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div
+              className={`p-4 rounded-2xl border space-y-1.5 ${
+                !diagnosisResult.isHealthy
+                  ? 'bg-rose-50/80 dark:bg-rose-950/30 border-rose-200 dark:border-rose-900/60'
+                  : 'bg-zinc-50 dark:bg-zinc-800/60 border-zinc-200 dark:border-zinc-700/70'
+              }`}
+            >
+              <div
+                className={`flex items-center gap-1.5 text-xs font-semibold ${
+                  !diagnosisResult.isHealthy
+                    ? 'text-rose-800 dark:text-rose-300'
+                    : 'text-emerald-800 dark:text-emerald-300'
+                }`}
+              >
+                {!diagnosisResult.isHealthy ? (
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                ) : (
+                  <ShieldCheck className="w-4 h-4 shrink-0" />
+                )}
+                <span>{t('visionSummaryDiseaseLabel')}</span>
+              </div>
+              <div className="text-sm sm:text-base font-bold text-zinc-900 dark:text-zinc-100 leading-snug">
+                {diagnosisResult.diseaseName}
+              </div>
+              <div className="text-[11px] text-zinc-600 dark:text-zinc-400 flex flex-wrap items-center gap-x-1.5 tabular-nums">
+                <span className="font-semibold">{diagnosisResult.pathogenType}</span>
+                <span aria-hidden="true">·</span>
+                <span>{getLocalizedSeverity(diagnosisResult.severity)}</span>
+                <span aria-hidden="true">·</span>
+                <span>{diagnosisResult.confidence}%</span>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 space-y-2.5 flex flex-col justify-between">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-xs font-semibold text-amber-900 dark:text-amber-300">
+                  <span className="flex items-center gap-1.5">
+                    <Clock className="w-4 h-4 shrink-0" />
+                    <span>{t('visionSummaryActionLabel')}</span>
+                  </span>
+                  {diagnosisResult.firstAidTiming && (
+                    <span className="text-[11px] font-bold">{diagnosisResult.firstAidTiming}</span>
+                  )}
+                </div>
+                <p className="text-xs text-zinc-800 dark:text-zinc-200 leading-relaxed">
+                  {diagnosisResult.immediateAction ||
+                    diagnosisResult.treatmentSteps?.[0]?.detail ||
+                    diagnosisResult.organicTreatment?.[0] ||
+                    diagnosisResult.impactAssessment}
+                </p>
+              </div>
+              {typeof window !== 'undefined' && 'speechSynthesis' in window && (
+                <button
+                  type="button"
+                  onClick={() => handleToggleSpeakTreatment(diagnosisResult)}
+                  className="self-start min-h-[34px] px-3 py-1 rounded-lg bg-amber-100/90 dark:bg-amber-900/50 text-amber-950 dark:text-amber-200 text-[11px] font-bold flex items-center gap-1.5 hover:bg-amber-200/80 dark:hover:bg-amber-900 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  {isSpeakingTreatment ? (
+                    <>
+                      <VolumeX className="w-3.5 h-3.5 shrink-0" />
+                      <span>{t('diagStopListeningBtn')}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Volume2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>{t('diagListenTreatmentBtn')}</span>
+                    </>
+                  )}
+                </button>
+              )}
             </div>
           </div>
 
@@ -1191,37 +1479,73 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
             </div>
           )}
 
-          {/* Structured Step-by-Step Treatment Roadmap */}
+          {/* Structured Step-by-Step Treatment Roadmap (Interactive Field Checklist) */}
           {diagnosisResult.treatmentSteps && diagnosisResult.treatmentSteps.length > 0 && (
             <div className="space-y-3">
-              <h4 className="text-sm font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-emerald-600" />
-                <span>Lộ Trình Điều Trị Từng Bước Đề Xuất</span>
-              </h4>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-sm font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-emerald-600" />
+                  <span>{t('diagRoadmapTitle')}</span>
+                </h4>
+                <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                  {t('diagChecklistProgress', {
+                    done: diagnosisResult.treatmentSteps.filter((s, idx) =>
+                      activeCompletedSteps.includes(s.stepNumber || idx + 1)
+                    ).length,
+                    total: diagnosisResult.treatmentSteps.length,
+                  })}
+                </span>
+              </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                {diagnosisResult.treatmentSteps.map((step: TreatmentStep, idx: number) => (
-                  <div
-                    key={idx}
-                    className="p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700/70 space-y-2 flex flex-col justify-between"
-                  >
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="w-6 h-6 rounded-lg bg-emerald-600 text-white text-xs font-bold tabular-nums flex items-center justify-center">
-                          {step.stepNumber || idx + 1}
-                        </span>
-                        <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                          {step.timing}
-                        </span>
+                {diagnosisResult.treatmentSteps.map((step: TreatmentStep, idx: number) => {
+                  const stepNum = step.stepNumber || idx + 1;
+                  const isDone = activeCompletedSteps.includes(stepNum);
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => handleToggleTreatmentStep(stepNum)}
+                      aria-pressed={isDone}
+                      className={`text-left p-4 rounded-2xl border space-y-2 flex flex-col justify-between transition-colors cursor-pointer ${
+                        isDone
+                          ? 'bg-emerald-50/80 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800'
+                          : 'bg-zinc-50 dark:bg-zinc-800/60 border-zinc-200 dark:border-zinc-700/70 hover:border-emerald-400 dark:hover:border-emerald-700'
+                      }`}
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`w-6 h-6 rounded-lg text-xs font-bold tabular-nums flex items-center justify-center ${
+                              isDone
+                                ? 'bg-emerald-700 text-white'
+                                : 'bg-emerald-600 text-white'
+                            }`}
+                          >
+                            {isDone ? <Check className="w-3.5 h-3.5" /> : stepNum}
+                          </span>
+                          <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                            {step.timing}
+                          </span>
+                        </div>
+                        <h5
+                          className={`font-bold text-xs sm:text-sm ${
+                            isDone
+                              ? 'line-through text-zinc-500 dark:text-zinc-400'
+                              : 'text-zinc-900 dark:text-zinc-100'
+                          }`}
+                        >
+                          {step.title}
+                        </h5>
+                        <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
+                          {step.detail}
+                        </p>
                       </div>
-                      <h5 className="font-bold text-xs sm:text-sm text-zinc-900 dark:text-zinc-100">
-                        {step.title}
-                      </h5>
-                      <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
-                        {step.detail}
-                      </p>
-                    </div>
-                  </div>
-                ))}
+                      <div className="pt-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                        {isDone ? t('diagStepDoneLabel') : t('diagStepMarkDone')}
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -1231,7 +1555,7 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
             <div className="p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700/60 space-y-2">
               <h4 className="text-xs font-bold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5">
                 <AlertTriangle className="w-4 h-4 text-amber-500" />
-                <span>Triệu Chứng Lâm Sàng Nhận Diện</span>
+                <span>{t('diagSymptomsTitle')}</span>
               </h4>
               <ul className="space-y-1.5">
                 {diagnosisResult.symptoms?.map((s: string, idx: number) => (
@@ -1246,7 +1570,7 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
             <div className="p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700/60 space-y-2">
               <h4 className="text-xs font-bold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5">
                 <Layers className="w-4 h-4 text-indigo-500" />
-                <span>Nguyên Nhân Phát Sinh Dịch Hại</span>
+                <span>{t('diagCausesTitle')}</span>
               </h4>
               <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
                 {diagnosisResult.causes}
@@ -1287,7 +1611,7 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
             <div className="flex items-center gap-2">
               <Leaf className="w-5 h-5 text-emerald-600" />
               <h4 className="font-bold text-sm text-emerald-950 dark:text-emerald-200">
-                1. Phác Đồ Xử Lý Sinh Học & Hữu Cơ (Ưu Tiên Khuyên Dùng)
+                {t('diagOrganicTitle')}
               </h4>
             </div>
             <ul className="space-y-1.5 pl-1">
@@ -1305,7 +1629,7 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
             <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 space-y-2">
               <h4 className="font-bold text-xs text-amber-950 dark:text-amber-200 flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4 text-amber-600" />
-                <span>2. Thuốc Bảo Vệ Thực Vật An Toàn (Chỉ dùng khi bệnh lây lan nặng)</span>
+                <span>{t('diagChemicalTitle')}</span>
               </h4>
               <ul className="space-y-1.5 pl-1">
                 {diagnosisResult.chemicalTreatment.map((med: string, idx: number) => (
@@ -1323,7 +1647,7 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
             <div className="p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700/60 space-y-2">
               <h4 className="text-xs font-bold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                <span>Biện Pháp Phòng Ngừa Tái Nhiễm Về Sau</span>
+                <span>{t('diagPreventionTitle')}</span>
               </h4>
               <ul className="space-y-1.5">
                 {diagnosisResult.prevention.map((prev: string, idx: number) => (
@@ -1333,6 +1657,95 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
                   </li>
                 ))}
               </ul>
+            </div>
+          )}
+
+          {/* Identified Plant Species & Detailed Care Guide */}
+          {(diagnosisResult.waterRequirement || diagnosisResult.lightRequirement || diagnosisResult.soilType) && (
+            <div className="pt-4 border-t border-zinc-100 dark:border-zinc-800 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <h4 className="text-sm font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
+                  <Sprout className="w-4 h-4 text-emerald-600" />
+                  <span>{t('visionCareGuideCardTitle')}</span>
+                </h4>
+                {diagnosisResult.careLevel && (
+                  <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                    {diagnosisResult.careLevel}
+                  </span>
+                )}
+              </div>
+
+              {diagnosisResult.description && (
+                <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed">
+                  {diagnosisResult.description}
+                </p>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="p-3.5 rounded-2xl bg-sky-50 dark:bg-sky-950/30 border border-sky-100 dark:border-sky-900/40 space-y-1">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-sky-800 dark:text-sky-300">
+                    <Droplets className="w-4 h-4 text-sky-500" />
+                    <span>{t('visionWaterAndFreqLabel')}</span>
+                  </div>
+                  <p className="text-xs text-sky-900 dark:text-sky-200">
+                    {diagnosisResult.waterRequirement} ({diagnosisResult.wateringFrequencyDays || 2}d)
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-100 dark:border-amber-900/40 space-y-1">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-amber-800 dark:text-amber-300">
+                    <Sun className="w-4 h-4 text-amber-500" />
+                    <span>{t('visionLightAndTempLabel')}</span>
+                  </div>
+                  <p className="text-xs text-amber-900 dark:text-amber-200">
+                    {diagnosisResult.lightRequirement}
+                  </p>
+                  {(diagnosisResult.temperature || diagnosisResult.humidity) && (
+                    <p className="text-[11px] text-amber-700 dark:text-amber-300 flex items-center gap-1 tabular-nums">
+                      <Thermometer className="w-3 h-3" />
+                      <span>
+                        {diagnosisResult.temperature || '22°C - 32°C'} · {diagnosisResult.humidity || '60% - 80%'}
+                      </span>
+                    </p>
+                  )}
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900/40 space-y-1">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-800 dark:text-emerald-300">
+                    <Sprout className="w-4 h-4 text-emerald-600" />
+                    <span>{t('visionFertilizerLabel')}</span>
+                  </div>
+                  <p className="text-xs text-emerald-900 dark:text-emerald-200">
+                    {diagnosisResult.fertilizerSchedule}
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700/60 space-y-1">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-zinc-800 dark:text-zinc-200">
+                    <ShieldAlert className="w-4 h-4 text-emerald-600" />
+                    <span>{t('visionSoilAndSafetyLabel')}</span>
+                  </div>
+                  <p className="text-xs text-zinc-700 dark:text-zinc-300">
+                    {diagnosisResult.soilType}{diagnosisResult.toxicity ? ` · ${diagnosisResult.toxicity}` : ''}
+                  </p>
+                </div>
+              </div>
+
+              {diagnosisResult.quickTips && diagnosisResult.quickTips.length > 0 && (
+                <div className="p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700/60 space-y-2">
+                  <h5 className="text-xs font-bold text-zinc-800 dark:text-zinc-200">
+                    {t('visionCareTipsTitle')}
+                  </h5>
+                  <ul className="space-y-1.5">
+                    {diagnosisResult.quickTips.map((tip: string, idx: number) => (
+                      <li key={idx} className="text-xs text-zinc-600 dark:text-zinc-300 flex items-start gap-2">
+                        <span className="text-emerald-600 font-bold">•</span>
+                        <span>{tip}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1352,7 +1765,7 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
           </div>
           {user && (
             <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-              {cloudHistory.length} hồ sơ đã lưu
+              {t('diagSavedRecordsCount', { count: cloudHistory.length })}
             </span>
           )}
         </div>
@@ -1394,10 +1807,10 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
           <div className="rounded-2xl bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200 dark:border-zinc-800 p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
             <div className="space-y-1 text-center sm:text-left">
               <div className="text-xs sm:text-sm font-bold text-zinc-900 dark:text-zinc-100">
-                Đăng nhập Google để lưu & theo dõi phác đồ điều trị trên Firebase
+                {t('diagCloudSignInTitle')}
               </div>
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                Mỗi lần quét bệnh sẽ tự động sao lưu kèm ảnh thu nhỏ, mức độ nặng và tiến độ hồi phục của cây.
+                {t('diagCloudSignInDesc')}
               </p>
             </div>
             <button
@@ -1407,12 +1820,12 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
               className="min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-2 cursor-pointer shrink-0 disabled:opacity-60 whitespace-nowrap"
             >
               {isSigningIn ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogIn className="w-4 h-4" />}
-              <span>Đăng nhập Google</span>
+              <span>{t('signInGoogle')}</span>
             </button>
           </div>
         ) : filteredCloudHistory.length === 0 ? (
           <div className="rounded-2xl bg-zinc-50 dark:bg-zinc-800/40 border border-zinc-200 dark:border-zinc-800 p-6 text-center text-xs text-zinc-500 dark:text-zinc-400">
-            Chưa có hồ sơ bệnh nào trong mục này. Hãy chụp hoặc tải ảnh cây trồng ở trên để bắt đầu chẩn đoán!
+            {t('diagHistoryEmpty')}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -1458,7 +1871,7 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
                       <span aria-hidden="true">·</span>
                       <span className="flex items-center gap-1 tabular-nums">
                         <Clock className="w-3 h-3" />
-                        {new Date(item.createdAtMs).toLocaleDateString('vi-VN')}
+                        {new Date(item.createdAtMs).toLocaleDateString(localeTag)}
                       </span>
                     </div>
 
@@ -1478,7 +1891,7 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
                       onClick={() => handleCycleCloudStatus(item)}
                       className="min-h-[32px] px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer whitespace-nowrap"
                     >
-                      {item.status === 'active' ? 'Bắt đầu trị' : 'Đã khỏi'}
+                      {item.status === 'active' ? t('diagStatusStartTreat') : t('diagStatusMarkResolved')}
                     </button>
                   )}
 
@@ -1489,14 +1902,14 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
                         onClick={() => handleDeleteCloudRecord(item.id)}
                         className="px-2 py-1 rounded-lg bg-rose-600 text-white text-[10px] font-bold cursor-pointer"
                       >
-                        Xóa
+                        {t('diagDeleteBtn')}
                       </button>
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteId(null)}
                         className="px-1.5 py-1 rounded-lg bg-zinc-200 dark:bg-zinc-700 text-zinc-800 dark:text-zinc-200 text-[10px] font-bold cursor-pointer"
                       >
-                        Hủy
+                        {t('svcCancel')}
                       </button>
                     </div>
                   ) : (
@@ -1504,7 +1917,7 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
                       type="button"
                       onClick={() => setConfirmDeleteId(item.id)}
                       className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-600 cursor-pointer"
-                      title="Xóa hồ sơ"
+                      title={t('diagDeleteRecordTitle')}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -1517,113 +1930,18 @@ export const DiseaseDiagnosisView: React.FC<DiseaseDiagnosisViewProps> = ({
       </section>
 
       {/* LIVE CAMERA CAPTURE MODAL */}
-      {showCameraModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-zinc-900 rounded-3xl max-w-lg w-full overflow-hidden border border-zinc-200 dark:border-zinc-800 shadow-2xl">
-            <div className="px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
-              <div className="flex items-center gap-2 font-bold text-sm text-zinc-900 dark:text-zinc-100">
-                <Camera className="w-4 h-4 text-rose-600" />
-                <span>Chụp Ảnh Bệnh Cây Trực Tiếp</span>
-              </div>
-              <div className="flex items-center gap-1">
-                {!cameraError && (
-                  <button
-                    type="button"
-                    onClick={handleFlipCamera}
-                    className="p-2 rounded-xl text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
-                    title="Đổi camera trước/sau"
-                  >
-                    <SwitchCamera className="w-4 h-4" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={closeLiveCamera}
-                  className="p-2 rounded-xl text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-            </div>
-
-            <div className="p-4 space-y-4">
-              {cameraError ? (
-                <div className="rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 p-5 text-center space-y-3 text-xs text-rose-800 dark:text-rose-200">
-                  <AlertTriangle className="w-8 h-8 text-rose-600 mx-auto" />
-                  <p className="font-semibold">{cameraError}</p>
-                  <div className="flex flex-wrap items-center justify-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        closeLiveCamera();
-                        nativeCameraInputRef.current?.click();
-                      }}
-                      className="min-h-[40px] px-4 py-2 rounded-xl bg-rose-600 text-white font-bold cursor-pointer"
-                    >
-                      {t('identifyNativeCamera')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        closeLiveCamera();
-                        fileInputRef.current?.click();
-                      }}
-                      className="min-h-[40px] px-4 py-2 rounded-xl bg-zinc-200 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 font-bold cursor-pointer"
-                    >
-                      {t('uploadPhoto')}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <div className="relative rounded-2xl overflow-hidden bg-black aspect-[4/3]">
-                    <video
-                      ref={videoRef}
-                      autoPlay
-                      playsInline
-                      muted
-                      onLoadedMetadata={() => {
-                        if (videoRef.current && videoRef.current.videoWidth > 0) {
-                          setIsCameraReady(true);
-                        }
-                      }}
-                      onPlaying={() => {
-                        if (videoRef.current && videoRef.current.videoWidth > 0) {
-                          setIsCameraReady(true);
-                        }
-                      }}
-                      className="w-full h-full object-cover"
-                    />
-                    {!isCameraReady && (
-                      <div className="absolute inset-0 flex items-center justify-center bg-black/60 text-white text-xs font-medium">
-                        {t('identifyCameraWait')}
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex items-center justify-between gap-3">
-                    <button
-                      type="button"
-                      onClick={closeLiveCamera}
-                      className="min-h-[44px] px-4 py-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 text-xs font-bold cursor-pointer"
-                    >
-                      {t('close')}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!isCameraReady}
-                      onClick={captureFromCamera}
-                      className="flex-1 min-h-[44px] py-2.5 px-5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-                    >
-                      <Aperture className="w-4 h-4" />
-                      <span>{t('identifyCaptureNow')}</span>
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      <PlantCameraModal
+        isOpen={showCameraModal}
+        title={t('diagCameraModalTitle')}
+        accent="rose"
+        focusOptions={partOptions}
+        selectedFocusKey={affectedPart}
+        onSelectFocusKey={key => setAffectedPart(key as AffectedPartKey)}
+        onCapture={rawDataUrl => handlePreparedImage(rawDataUrl, true)}
+        onClose={closeLiveCamera}
+        onFallbackNativeCamera={() => nativeCameraInputRef.current?.click()}
+        onFallbackGallery={() => fileInputRef.current?.click()}
+      />
     </div>
   );
 };

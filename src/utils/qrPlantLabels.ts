@@ -15,7 +15,7 @@ export interface QrLabelCustomization {
   customNote: string;
 }
 
-export const buildPlantJournalQrUrl = (plantId: string): string => {
+export const buildPlantJournalQrUrl = (plantId: string, entryId?: string): string => {
   const origin =
     typeof window !== 'undefined' && window.location?.origin
       ? window.location.origin
@@ -23,13 +23,42 @@ export const buildPlantJournalQrUrl = (plantId: string): string => {
   const url = new URL(origin);
   url.searchParams.set('tab', 'journal');
   url.searchParams.set('plantId', plantId);
+  if (entryId && entryId.trim()) {
+    url.searchParams.set('entryId', entryId.trim());
+  }
   return url.toString();
 };
 
 export interface ParsedQrPlantMatch {
   plantId: string;
   plant?: Plant;
+  entryId?: string;
 }
+
+interface NativeBarcodeDetectorResult {
+  rawValue?: string;
+}
+
+interface NativeBarcodeDetector {
+  detect(source: CanvasImageSource): Promise<NativeBarcodeDetectorResult[]>;
+}
+
+type BarcodeDetectorConstructor = new (options?: {
+  formats?: string[];
+}) => NativeBarcodeDetector;
+
+export const getNativeQrDetector = (): NativeBarcodeDetector | null => {
+  if (typeof window === 'undefined') return null;
+  const Detector = (
+    window as unknown as { BarcodeDetector?: BarcodeDetectorConstructor }
+  ).BarcodeDetector;
+  if (!Detector) return null;
+  try {
+    return new Detector({ formats: ['qr_code'] });
+  } catch {
+    return null;
+  }
+};
 
 export const parsePlantIdFromQrPayload = (
   rawValue: string,
@@ -38,30 +67,80 @@ export const parsePlantIdFromQrPayload = (
   const trimmed = rawValue.trim();
   if (!trimmed) return null;
 
-  const findPlant = (candidateId: string): Plant | undefined =>
-    plants.find((p) => p.id === candidateId);
+  const findPlant = (candidateRaw: string): Plant | undefined => {
+    const cleaned = candidateRaw.trim().replace(/^#/, '');
+    if (!cleaned) return undefined;
 
-  // 1. Check URL query parameter (?tab=journal&plantId=...)
+    const exact = plants.find((p) => p.id === cleaned);
+    if (exact) return exact;
+
+    const lower = cleaned.toLowerCase();
+    const caseInsensitive = plants.find((p) => p.id.toLowerCase() === lower);
+    if (caseInsensitive) return caseInsensitive;
+
+    if (lower.length >= 4) {
+      const suffixMatches = plants.filter((p) =>
+        p.id.toLowerCase().endsWith(lower)
+      );
+      if (suffixMatches.length === 1) {
+        return suffixMatches[0];
+      }
+    }
+
+    return undefined;
+  };
+
+  // 1. Check URL query/hash parameters (?tab=journal&plantId=...&entryId=... or ?id=...)
   if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/?')) {
     try {
       const parsed = new URL(
         trimmed.startsWith('/?') ? `https://local.invalid${trimmed}` : trimmed
       );
-      const idFromQuery = parsed.searchParams.get('plantId');
-      if (idFromQuery) {
+      const entryIdParam = parsed.searchParams.get('entryId')?.trim() || undefined;
+      const plantIdParam = parsed.searchParams.get('plantId');
+      if (plantIdParam) {
+        const matched = findPlant(plantIdParam);
         return {
-          plantId: idFromQuery,
-          plant: findPlant(idFromQuery),
+          plantId: matched?.id || plantIdParam.trim(),
+          plant: matched,
+          entryId: entryIdParam,
         };
       }
-      if (parsed.hash && parsed.hash.includes('plantId=')) {
-        const hashParams = new URLSearchParams(parsed.hash.replace(/^#/, ''));
-        const idFromHash = hashParams.get('plantId');
-        if (idFromHash) {
+
+      const genericIdParam = parsed.searchParams.get('id');
+      if (genericIdParam) {
+        const matched = findPlant(genericIdParam);
+        if (matched) {
           return {
-            plantId: idFromHash,
-            plant: findPlant(idFromHash),
+            plantId: matched.id,
+            plant: matched,
+            entryId: entryIdParam,
           };
+        }
+      }
+
+      if (parsed.hash) {
+        const hashParams = new URLSearchParams(parsed.hash.replace(/^#/, ''));
+        const hashEntryId = hashParams.get('entryId')?.trim() || entryIdParam;
+        const hashPlantId = hashParams.get('plantId');
+        if (hashPlantId) {
+          const matched = findPlant(hashPlantId);
+          return {
+            plantId: matched?.id || hashPlantId.trim(),
+            plant: matched,
+            entryId: hashEntryId,
+          };
+        }
+        const hashGenericId = hashParams.get('id');
+        if (hashGenericId) {
+          const matched = findPlant(hashGenericId);
+          if (matched) {
+            return {
+              plantId: matched.id,
+              plant: matched,
+              entryId: hashEntryId,
+            };
+          }
         }
       }
     } catch {
@@ -69,34 +148,59 @@ export const parsePlantIdFromQrPayload = (
     }
   }
 
-  // 2. Custom URI format: nongtro:plant:<id>
-  const uriMatch = trimmed.match(/^nongtro:plant:([^\s?#]+)$/i);
+  // 2. Custom URI format: nongtro:plant:<id>[:<entryId>] or nongtro://plant/<id>[/<entryId>]
+  const uriMatch =
+    trimmed.match(/^nongtro:plant:([^:\s?#]+)(?::([^\s?#]+))?$/i) ||
+    trimmed.match(/^nongtro:\/\/plant\/([^/\s?#]+)(?:\/([^\s?#]+))?$/i);
   if (uriMatch?.[1]) {
-    const id = decodeURIComponent(uriMatch[1]);
+    const id = decodeURIComponent(uriMatch[1]).trim();
+    const entryId = uriMatch[2] ? decodeURIComponent(uriMatch[2]).trim() : undefined;
+    const matched = findPlant(id);
     return {
-      plantId: id,
-      plant: findPlant(id),
+      plantId: matched?.id || id,
+      plant: matched,
+      entryId,
     };
   }
 
-  // 3. JSON payload {"plantId": "..."}
+  // 3. JSON payload {"plantId": "...", "entryId": "..."} or {"id": "..."}
   if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
     try {
-      const json = JSON.parse(trimmed) as { plantId?: unknown };
+      const json = JSON.parse(trimmed) as {
+        plantId?: unknown;
+        id?: unknown;
+        entryId?: unknown;
+      };
+      const jsonEntryId =
+        typeof json.entryId === 'string' && json.entryId.trim()
+          ? json.entryId.trim()
+          : undefined;
       if (typeof json.plantId === 'string' && json.plantId.trim()) {
         const id = json.plantId.trim();
+        const matched = findPlant(id);
         return {
-          plantId: id,
-          plant: findPlant(id),
+          plantId: matched?.id || id,
+          plant: matched,
+          entryId: jsonEntryId,
         };
+      }
+      if (typeof json.id === 'string' && json.id.trim()) {
+        const matched = findPlant(json.id.trim());
+        if (matched) {
+          return {
+            plantId: matched.id,
+            plant: matched,
+            entryId: jsonEntryId,
+          };
+        }
       }
     } catch {
       // Ignore malformed JSON
     }
   }
 
-  // 4. Direct match against plant ID
-  const directById = plants.find((p) => p.id === trimmed);
+  // 4. Direct / case-insensitive / #short-tag / suffix match against garden plant IDs
+  const directById = findPlant(trimmed);
   if (directById) {
     return {
       plantId: directById.id,
@@ -104,7 +208,7 @@ export const parsePlantIdFromQrPayload = (
     };
   }
 
-  // 5. Fallback match against plant name (case-insensitive)
+  // 5. Fallback match against plant name or scientific name (case-insensitive)
   const lower = trimmed.toLowerCase();
   const directByName = plants.find(
     (p) =>
@@ -140,14 +244,27 @@ export const generateQrDataUrl = async (
   });
 };
 
+const boostContrastGrayscale = (data: Uint8ClampedArray): Uint8ClampedArray => {
+  const enhanced = new Uint8ClampedArray(data.length);
+  for (let i = 0; i < data.length; i += 4) {
+    const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+    const stretched = Math.max(0, Math.min(255, Math.round((lum - 128) * 1.9 + 128)));
+    enhanced[i] = stretched;
+    enhanced[i + 1] = stretched;
+    enhanced[i + 2] = stretched;
+    enhanced[i + 3] = 255;
+  }
+  return enhanced;
+};
+
 export const decodeQrFromImageFile = (file: File): Promise<string | null> => {
   return new Promise((resolve) => {
     const objectUrl = URL.createObjectURL(file);
     const img = new Image();
 
-    img.onload = () => {
+    img.onload = async () => {
       try {
-        const maxSide = 1400;
+        const maxSide = 1600;
         let width = img.naturalWidth || img.width;
         let height = img.naturalHeight || img.height;
 
@@ -168,13 +285,42 @@ export const decodeQrFromImageFile = (file: File): Promise<string | null> => {
         }
 
         ctx.drawImage(img, 0, 0, width, height);
+
+        // Pass 1: Hardware-accelerated native BarcodeDetector when available
+        const nativeDetector = getNativeQrDetector();
+        if (nativeDetector) {
+          try {
+            const barcodes = await nativeDetector.detect(canvas);
+            const raw = barcodes.find((b) => Boolean(b.rawValue))?.rawValue;
+            if (raw) {
+              URL.revokeObjectURL(objectUrl);
+              resolve(raw);
+              return;
+            }
+          } catch {
+            // Fall through to jsQR
+          }
+        }
+
+        // Pass 2: Standard jsQR (supports both dark-on-light and inverted tags)
         const imageData = ctx.getImageData(0, 0, width, height);
         const result = jsQR(imageData.data, width, height, {
           inversionAttempts: 'attemptBoth',
         });
+        if (result?.data) {
+          URL.revokeObjectURL(objectUrl);
+          resolve(result.data);
+          return;
+        }
+
+        // Pass 3: Contrast-boosted grayscale retry for sunlit/low-contrast photos
+        const boosted = boostContrastGrayscale(imageData.data);
+        const retryResult = jsQR(boosted, width, height, {
+          inversionAttempts: 'attemptBoth',
+        });
 
         URL.revokeObjectURL(objectUrl);
-        resolve(result?.data || null);
+        resolve(retryResult?.data || null);
       } catch {
         URL.revokeObjectURL(objectUrl);
         resolve(null);

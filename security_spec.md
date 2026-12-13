@@ -4,8 +4,8 @@
 1. **Default-Deny Catch-All**: All unspecified paths under `/databases/{database}/documents` are denied read and write access (`allow read, write: if false;`).
 2. **User Profile Ownership & PII Isolation (`/users/{userId}`)**:
    - Only non-PII display attributes (`uid`, `displayName`, `photoURL`, `createdAt`, `updatedAt`) are stored.
-   - Only the owning verified user (`request.auth.uid == userId && request.auth.token.email_verified == true`) may read (`get`), create, or update their profile.
-   - `list` and `delete` on `/users` are strictly forbidden to prevent user enumeration.
+   - Only the owning verified user (`request.auth.uid == userId && request.auth.token.email_verified == true`) may read (`get`), create, update, or self-erase (`delete`) their profile.
+   - `list` on `/users` is strictly forbidden to prevent user enumeration.
 3. **Disease Diagnosis Ownership & Relational Gate (`/diagnoses/{diagnosisId}`)**:
    - Every diagnosis document MUST have `ownerId == request.auth.uid` and verify on `create` that the parent `/users/{ownerId}` document exists.
    - `get`, `list`, `update`, and `delete` are strictly restricted to `resource.data.ownerId == request.auth.uid` (no blanket `isSignedIn()` reads or client-side query delegation).
@@ -18,12 +18,24 @@
 6. **Terminal State Locking**:
    - Once a diagnosis reaches `status == 'resolved'`, subsequent `update` operations are blocked.
 7. **Weather Alert Preferences Isolation (`/weatherPreferences/{userId}`)**:
-   - Strictly keyed by `userId == request.auth.uid`, with `list` and `delete` disabled.
+   - Strictly keyed by `userId == request.auth.uid`, with `list` disabled and `delete` permitted only for the verified owner during data erasure.
    - Numeric bounds enforced on all thresholds (`heatThresholdC` 30..45, `rainThresholdMm` 5..200, `windThresholdKmH` 15..120, `coldThresholdC` 0..20) and coordinates (`lat` -90..90, `lng` -180..180).
 8. **Growth Journal Ownership & Payload Integrity (`/growthJournals/{entryId}`)**:
    - Every journal document MUST have `ownerId == request.auth.uid`, valid `plantId` (`^[a-zA-Z0-9_\-]+$`), valid `entryDate` (`YYYY-MM-DD`), and parent `/users/{ownerId}` existence verified on `create`.
    - `get`, `list`, `update`, and `delete` are strictly restricted to `resource.data.ownerId == request.auth.uid`.
    - `ownerId`, `plantId`, and `createdAt` are immutable; `updatedAt` MUST equal `request.time`; `photoDataUrl` is bounded to `<= 220000` bytes; `tags` is bounded to `<= 6` entries.
+9. **Public-Safe Forum Posts & PII Isolation (`/forumPosts/{postId}`)**:
+   - Zero PII (`phone`, `email`, `address`) permitted in schema (`keys().hasOnly(...)`).
+   - Only `visibility == 'public'` documents can be read/listed by signed-in users (`resource.data.visibility == 'public'`), preventing blanket unrestricted list queries.
+   - `ownerId` and `createdAt` are immutable; community counters (`likesCount`, `commentsCount`, `sharesCount`) update only via bounded delta branches.
+10. **Forum Comments Master Gate (`/forumPosts/{postId}/comments/{commentId}`)**:
+   - `create` enforces parent existence (`exists(/databases/$(database)/documents/forumPosts/$(postId))`) and `ownerId == request.auth.uid`.
+   - `list` enforces `resource.data.postId == postId` directly on `resource.data`.
+11. **Participant-Only Direct Produce Trade Inquiries (`/tradeInquiries/{inquiryId}`)**:
+   - `get`, `list`, and `update` are strictly restricted to `buyerId == request.auth.uid || sellerId == request.auth.uid` (keeping buyer contact notes private).
+   - Terminal states (`completed`, `cancelled`) are locked against further updates.
+12. **Social Profile Ownership (`/socialProfiles/{userId}`)**:
+   - Strictly keyed by `userId == request.auth.uid`, with `list` disabled and `socialChannels` restricted to the 7 allowed keys (`facebook`, `zalo`, `telegram`, `whatsapp`, `instagram`, `line`, `tiktok`).
 
 ## 2. The "Dirty Dozen" Adversarial Payloads (Must Return PERMISSION_DENIED)
 1. **Identity Spoofing (Create User)**: Authenticated as `uidA`, create `/users/uidB` with `uid: "uidB"`.

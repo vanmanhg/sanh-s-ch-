@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Plant,
   GrowthEntry,
@@ -21,7 +22,10 @@ import {
   ExpertMessageAttachment,
   ExpertQAQuestion,
   AgriculturalExpert,
-  WeatherAlertThresholds
+  WeatherAlertThresholds,
+  ForumTradeInquiry,
+  UserSocialProfile,
+  FarmProfile
 } from '../types';
 import { evaluateWeatherPestRisks } from '../utils/weatherPestAdvisor';
 import {
@@ -35,8 +39,16 @@ import {
   sendPestRiskNotification,
   sendExtremeWeatherNotification,
   sendBatchExtremeWeatherNotification,
-  sendDailyWateringReminderNotification
+  sendDailyWateringReminderNotification,
+  isJournalPushEnabled as checkJournalPushEnabled,
+  setJournalPushEnabled,
+  sendJournalSmartRemindersPush
 } from '../utils/pushNotificationService';
+import {
+  evaluateJournalSmartReminders,
+  JournalSmartReminder,
+  readJournalReminderSnapshot
+} from '../utils/journalSmartReminders';
 import {
   initWorkboxServiceWorker,
   ensureWebPushSubscription,
@@ -86,6 +98,21 @@ import {
   precacheOfflineMedia,
   CacheMetadata
 } from '../utils/offlineCache';
+import {
+  getVaultStatusSnapshot,
+  isEncryptedEnvelope,
+  readVaultJson,
+  writeVaultJson
+} from '../utils/clientCryptoVault';
+import {
+  enqueueOfflinePlantSync,
+  getLocalPlantsSnapshot,
+  getPendingOutboxItems,
+  saveLocalPlantsSnapshot,
+  subscribeOutboxChanges,
+  syncOfflineOutbox
+} from '../utils/offlineOutbox';
+import { recordWeatherSnapshot } from '../utils/adaptiveCareScheduler';
 
 interface AppContextType {
   // Theme & Language & Voice
@@ -97,7 +124,7 @@ interface AppContextType {
   language: Language;
   localeTag: string;
   setLanguage: (lang: Language) => void;
-  t: (key: TranslationKey, vars?: Record<string, string | number>) => string;
+  t: (key: TranslationKey | (string & {}), vars?: Record<string, string | number>) => string;
   autoSpeak: boolean;
   toggleAutoSpeak: () => void;
   voiceSpeed: number;
@@ -107,6 +134,10 @@ interface AppContextType {
   toggleSimulatedOffline: () => void;
   cacheMetadata: CacheMetadata;
   syncCache: () => void;
+  pendingSyncCount: number;
+  isSyncingOutbox: boolean;
+  lastCloudSyncAt: string | null;
+  syncOfflineOutboxNow: () => Promise<number>;
   bookmarkedDiseases: string[];
   toggleBookmarkDisease: (id: string) => void;
 
@@ -120,21 +151,39 @@ interface AppContextType {
   addGrowthEntry: (plantId: string, entry: Omit<GrowthEntry, 'id' | 'plantId'>) => void;
   addCareLog: (plantId: string, log: Omit<CareLog, 'id' | 'plantId'>) => void;
   updateSoilMoisture: (plantId: string, moisturePercent: number) => void;
+  applyPlantCareSchedule: (
+    plantId: string,
+    schedulePatch: {
+      wateringFrequencyDays: number;
+      fertilizingFrequencyDays?: number;
+      recommendedWaterAmount?: string;
+      recommendedFertilizer?: string;
+      minMoistureThreshold?: number;
+      maxMoistureThreshold?: number;
+      notes?: string;
+    }
+  ) => void;
   smartIrrigationAlerts: SmartIrrigationAlert[];
+  dismissIrrigationAlert: (id: string) => void;
+  dismissAllIrrigationAlerts: () => void;
   triggerMoistureNotificationCheck: (manual?: boolean) => void;
 
   // Weather-based Pest & Disease Early Warnings (Push Notifications)
   weatherPestAlerts: WeatherPestRiskAlert[];
+  dismissPestAlert: (id: string) => void;
+  dismissAllPestAlerts: () => void;
   isPestPushEnabled: boolean;
   togglePestPushNotifications: () => void;
   pushNotificationPermission: NotificationPermission;
   requestPushPermission: () => Promise<boolean>;
   triggerPestPushCheck: (manual?: boolean) => Promise<boolean>;
 
-  // Community & Seeds
+  // Community & Seeds & Social Produce Trade
   posts: CommunityPost[];
   addPost: (post: Omit<CommunityPost, 'id' | 'createdAt' | 'likes' | 'comments'>) => void;
   likePost: (id: string) => void;
+  sharePost: (id: string) => void;
+  updatePostTradeStatus: (postId: string, status: 'open' | 'reserved' | 'sold') => void;
   togglePostSolved: (id: string) => void;
   claimPostSeed: (postId: string) => boolean;
   addComment: (
@@ -145,6 +194,11 @@ interface AppContextType {
   ) => void;
   toggleCommentSolution: (postId: string, commentId: string) => void;
   likeComment: (postId: string, commentId: string) => void;
+  userSocialProfile: UserSocialProfile;
+  updateUserSocialProfile: (profile: UserSocialProfile) => void;
+  localTradeInquiries: ForumTradeInquiry[];
+  addLocalTradeInquiry: (inquiry: Omit<ForumTradeInquiry, 'id' | 'createdAt' | 'status'>) => ForumTradeInquiry;
+  updateLocalTradeInquiryStatus: (inquiryId: string, status: ForumTradeInquiry['status']) => void;
   seedItems: SeedExchangeItem[];
   addSeedItem: (item: Omit<SeedExchangeItem, 'id' | 'status' | 'dateListed'>) => void;
   claimSeedItem: (id: string) => void;
@@ -172,6 +226,10 @@ interface AppContextType {
   setWeatherCity: (city: string) => void;
   weatherAlerts: WeatherAlert[];
   dismissAlert: (id: string) => void;
+  dismissAllWeatherAlerts: () => void;
+  dismissAllUrgentAlerts: () => void;
+  restoreDismissedAlerts: () => void;
+  dismissedUrgentCount: number;
   liveCropRecommendations: Array<{
     crop: string;
     season: string;
@@ -200,6 +258,12 @@ interface AppContextType {
   updateDailyWateringReminder: (next: { enabled?: boolean; time?: string }) => void;
   plantsDueForWatering: Plant[];
   triggerDailyWateringNotification: (manual?: boolean) => Promise<boolean>;
+  journalPushEnabled: boolean;
+  toggleJournalPushEnabled: () => Promise<boolean>;
+  triggerJournalSmartRemindersPush: (
+    manual?: boolean,
+    explicitReminders?: JournalSmartReminder[]
+  ) => Promise<{ sent: boolean; count: number }>;
   inAppToast: {
     id: string;
     level: 'info' | 'warning' | 'danger' | 'success';
@@ -217,9 +281,19 @@ interface AppContextType {
   };
   triggerWorkboxBackgroundCheck: (force?: boolean) => Promise<{ weatherSent: boolean; wateringSent: boolean }>;
 
-  // Farm Location
+  // Farm Location & Multi-Farm Profiles
   farmLocation: { name: string; address: string; lat: number; lng: number };
   setFarmLocation: (loc: { name: string; address: string; lat: number; lng: number }) => void;
+  farms: FarmProfile[];
+  activeFarm: FarmProfile;
+  selectFarm: (farmId: string) => void;
+  addCustomFarm: (input: {
+    name: string;
+    region: string;
+    areaLabel: string;
+    farmType: FarmProfile['farmType'];
+    weatherCityKey: string;
+  }) => FarmProfile;
 
   // Agricultural Experts Direct Messaging & Personalized Q&A
   expertThreads: ExpertThread[];
@@ -245,9 +319,19 @@ interface AppContextType {
   addQAFollowUp: (questionId: string, content: string) => Promise<void>;
   toggleQAHelpful: (questionId: string, answerId: string) => void;
   toggleQAResolved: (questionId: string) => void;
+
+  // Encrypted Client Vault & Erasure Sync
+  reloadEncryptedVault: () => Promise<void>;
+  resetStateAfterErasure: () => void;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
+
+let uniqueIdSeq = 0;
+function generateClientUniqueId(prefix: string): string {
+  uniqueIdSeq += 1;
+  return `${prefix}-${Date.now()}-${uniqueIdSeq}-${Math.random().toString(36).slice(2, 6)}`;
+}
 
 const CITY_COORDS_MAP: Record<string, { lat: number; lng: number }> = {
   'Đồng Bằng Sông Cửu Long / TP.HCM': { lat: 10.8231, lng: 106.6297 },
@@ -290,6 +374,7 @@ const DEFAULT_CROP_RECOMMENDATIONS = [
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, authReady } = useFirebaseAuth();
+  const { t: i18nT, i18n } = useTranslation();
 
   // Theme state (persisted in localStorage + optional Firestore profile, with system dark-mode fallback)
   const [themePreference, setThemePreferenceState] = useState<ThemePreference>(() => {
@@ -447,6 +532,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [authReady, user]);
 
   useEffect(() => {
+    if (i18n.language !== language) {
+      void i18n.changeLanguage(language);
+    }
     try {
       localStorage.setItem('nongtro_lang', language);
     } catch {}
@@ -454,11 +542,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       document.documentElement.lang = language;
       document.title = `${translate(language, 'appName')} — ${translate(language, 'tagline')}`;
     }
-  }, [language]);
+  }, [language, i18n]);
 
   const setLanguage = (nextLang: Language) => {
     hasUserSelectedLanguageRef.current = true;
     setLanguageState(nextLang);
+    void i18n.changeLanguage(nextLang);
     try {
       localStorage.setItem('nongtro_lang', nextLang);
     } catch {}
@@ -499,8 +588,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setTheme(nextMode);
   };
 
-  const t = (key: TranslationKey, vars?: Record<string, string | number>): string => {
-    return translate(language, key, vars);
+  const t = (key: TranslationKey | (string & {}), vars?: Record<string, string | number>): string => {
+    return (vars ? i18nT(key as string, vars) : i18nT(key as string)) || translate(language, key, vars);
   };
 
   // Plants state
@@ -514,41 +603,75 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return INITIAL_PLANTS;
   });
 
+  const hasHydratedPlantsFromIdb = React.useRef(false);
+
+  // Hydrate plants from IndexedDB localPlants store on mount so larger gardens & offline edits survive reloads
+  useEffect(() => {
+    let active = true;
+    void getLocalPlantsSnapshot().then(records => {
+      if (!active || hasHydratedPlantsFromIdb.current) return;
+      hasHydratedPlantsFromIdb.current = true;
+      if (records.length > 0) {
+        const cleanPlants: Plant[] = records.map(({ updatedAtMs: _u, pendingCloudSync: _p, ...plant }) => plant);
+        setPlants(cleanPlants);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   useEffect(() => {
     try {
       localStorage.setItem('nongtro_plants', JSON.stringify(plants));
     } catch (e) {
       console.error(e);
     }
+    void saveLocalPlantsSnapshot(plants);
   }, [plants]);
 
   const addPlant = (newPlantData: Omit<Plant, 'id' | 'createdAt' | 'careLogs' | 'growthHistory'> & { growthHistory?: GrowthEntry[] }): Plant => {
+    const nowIso = new Date().toISOString();
+    const plantId = generateClientUniqueId('plant');
     const newPlant: Plant = {
       ...newPlantData,
-      id: `plant-${Date.now()}`,
-      createdAt: new Date().toISOString(),
+      id: plantId,
+      createdAt: nowIso,
       careLogs: [
         {
-          id: `cl-${Date.now()}`,
-          plantId: `plant-${Date.now()}`,
-          date: new Date().toISOString(),
+          id: generateClientUniqueId('cl'),
+          plantId,
+          date: nowIso,
           type: 'water',
-          notes: 'Tưới cây lần đầu sau khi thêm vào vườn'
+          notes: t('ctxDefaultFirstWater')
         }
       ],
       growthHistory: newPlantData.growthHistory || [
         {
-          id: `g-${Date.now()}`,
-          plantId: `plant-${Date.now()}`,
-          date: new Date().toISOString(),
+          id: generateClientUniqueId('g'),
+          plantId,
+          date: nowIso,
           heightCm: 15,
           leafCount: 6,
           healthScore: newPlantData.healthScore || 90,
-          notes: 'Khởi tạo hồ sơ theo dõi sinh trưởng'
+          notes: t('ctxDefaultInitGrowth')
         }
       ]
     };
     setPlants(prev => [newPlant, ...prev]);
+    void enqueueOfflinePlantSync({
+      plantId: newPlant.id,
+      action: 'create',
+      plantName: newPlant.name,
+      species: newPlant.scientificName,
+      location: newPlant.location || t('ctxDefaultLocationGarden'),
+      sunlight: newPlant.sunlight || 'partial_sun',
+      wateringFrequencyDays: newPlant.wateringFrequencyDays,
+      fertilizingFrequencyDays: 14,
+      soilMoisturePercent: newPlant.soilMoisturePercent ?? 65,
+      notes: newPlant.notes || t('ctxDefaultInitGardenPlant'),
+      occurredAtIso: nowIso,
+    });
     return newPlant;
   };
 
@@ -556,66 +679,213 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setPlants(prev => prev.map(p => (p.id === updated.id ? updated : p)));
   };
 
+  const applyPlantCareSchedule = (
+    plantId: string,
+    schedulePatch: {
+      wateringFrequencyDays: number;
+      fertilizingFrequencyDays?: number;
+      recommendedWaterAmount?: string;
+      recommendedFertilizer?: string;
+      minMoistureThreshold?: number;
+      maxMoistureThreshold?: number;
+      notes?: string;
+    }
+  ) => {
+    const nowIso = new Date().toISOString();
+    let updatedTarget: Plant | undefined;
+    setPlants(prev =>
+      prev.map(p => {
+        if (p.id !== plantId) return p;
+        const nextPlant: Plant = {
+          ...p,
+          wateringFrequencyDays: Math.max(1, Math.round(schedulePatch.wateringFrequencyDays || p.wateringFrequencyDays)),
+          fertilizingFrequencyDays:
+            schedulePatch.fertilizingFrequencyDays !== undefined
+              ? Math.max(1, Math.round(schedulePatch.fertilizingFrequencyDays))
+              : p.fertilizingFrequencyDays,
+          recommendedWaterAmount: schedulePatch.recommendedWaterAmount || p.recommendedWaterAmount,
+          recommendedFertilizer: schedulePatch.recommendedFertilizer || p.recommendedFertilizer,
+          minMoistureThreshold:
+            schedulePatch.minMoistureThreshold !== undefined
+              ? Math.max(10, Math.min(80, Math.round(schedulePatch.minMoistureThreshold)))
+              : p.minMoistureThreshold,
+          maxMoistureThreshold:
+            schedulePatch.maxMoistureThreshold !== undefined
+              ? Math.max(40, Math.min(95, Math.round(schedulePatch.maxMoistureThreshold)))
+              : p.maxMoistureThreshold,
+          aiScheduleUpdatedAt: nowIso,
+          notes: schedulePatch.notes || p.notes,
+        };
+        updatedTarget = nextPlant;
+        return nextPlant;
+      })
+    );
+    if (isOffline && updatedTarget) {
+      void enqueueOfflinePlantSync({
+        plantId,
+        action: 'update',
+        plantName: updatedTarget.name,
+        species: updatedTarget.scientificName,
+        location: updatedTarget.location || t('ctxDefaultLocationGarden'),
+        sunlight: updatedTarget.sunlight || 'partial_sun',
+        wateringFrequencyDays: updatedTarget.wateringFrequencyDays,
+        fertilizingFrequencyDays: updatedTarget.fertilizingFrequencyDays || 14,
+        soilMoisturePercent: updatedTarget.soilMoisturePercent ?? 60,
+        notes: t('ctxGeminiScheduleNote', {
+          waterDays: updatedTarget.wateringFrequencyDays,
+          fertDays: updatedTarget.fertilizingFrequencyDays || 14,
+        }),
+        occurredAtIso: nowIso,
+      });
+    }
+  };
+
   const deletePlant = (id: string) => {
     setPlants(prev => prev.filter(p => p.id !== id));
   };
 
+  const upsertTodayMoisture = (
+    history: Plant['soilMoistureHistory'],
+    moisturePercent: number,
+    isoTimestamp: string
+  ) => {
+    const dayKey = isoTimestamp.slice(0, 10);
+    const existing = Array.isArray(history) ? history : [];
+    const next = existing.filter(entry => entry.date !== dayKey);
+    next.push({ date: dayKey, moisturePercent: Math.round(Math.max(0, Math.min(100, moisturePercent))) });
+    return next.slice(-14);
+  };
+
   const waterPlant = (id: string, notes?: string) => {
     const now = new Date().toISOString();
+    let targetPlant: Plant | undefined;
+    let nextMoistureSnapshot = 75;
     setPlants(prev =>
       prev.map(p => {
         if (p.id !== id) return p;
+        const nextMoisture = Math.min(85, Math.max(70, p.maxMoistureThreshold || 75));
+        nextMoistureSnapshot = nextMoisture;
         const newLog: CareLog = {
-          id: `cl-${Date.now()}`,
+          id: generateClientUniqueId('cl'),
           plantId: id,
           date: now,
           type: 'water',
           amount: p.recommendedWaterAmount || '500ml',
-          notes: notes || 'Tưới nước đều vào gốc'
+          notes: notes || t('ctxWaterRootDefault')
         };
-        return {
+        const updatedPlant: Plant = {
           ...p,
           lastWatered: now,
-          soilMoisturePercent: Math.min(85, Math.max(70, p.maxMoistureThreshold || 75)),
+          soilMoisturePercent: nextMoisture,
+          soilMoistureHistory: upsertTodayMoisture(p.soilMoistureHistory, nextMoisture, now),
           healthScore: Math.min(100, (p.healthScore || 85) + 2),
           careLogs: [newLog, ...(p.careLogs || [])]
         };
+        targetPlant = updatedPlant;
+        return updatedPlant;
       })
     );
+    setDismissedAlerts(prev => ({
+      ...prev,
+      irrigationIds: prev.irrigationIds.filter(item => item !== `irr-alert-${id}`),
+    }));
+    if (isOffline && targetPlant) {
+      void enqueueOfflinePlantSync({
+        plantId: id,
+        action: 'water',
+        plantName: targetPlant.name,
+        species: targetPlant.scientificName,
+        location: targetPlant.location || t('ctxDefaultLocationGarden'),
+        sunlight: targetPlant.sunlight || 'partial_sun',
+        wateringFrequencyDays: targetPlant.wateringFrequencyDays,
+        fertilizingFrequencyDays: 14,
+        soilMoisturePercent: nextMoistureSnapshot,
+        notes:
+          notes ||
+          t('ctxOfflineWateredNote', {
+            amount: targetPlant.recommendedWaterAmount || '500ml',
+            name: targetPlant.name,
+          }),
+        occurredAtIso: now,
+      });
+    }
   };
 
   const updateSoilMoisture = (plantId: string, moisturePercent: number) => {
+    const clamped = Math.max(0, Math.min(100, moisturePercent));
+    const now = new Date().toISOString();
+    let targetPlant: Plant | undefined;
     setPlants(prev =>
       prev.map(p => {
         if (p.id !== plantId) return p;
-        return {
+        const updatedPlant: Plant = {
           ...p,
-          soilMoisturePercent: Math.max(0, Math.min(100, moisturePercent))
+          soilMoisturePercent: clamped,
+          soilMoistureHistory: upsertTodayMoisture(p.soilMoistureHistory, clamped, now)
         };
+        targetPlant = updatedPlant;
+        return updatedPlant;
       })
     );
+    setDismissedAlerts(prev => ({
+      ...prev,
+      irrigationIds: prev.irrigationIds.filter(item => item !== `irr-alert-${plantId}`),
+    }));
+    if (isOffline && targetPlant) {
+      void enqueueOfflinePlantSync({
+        plantId,
+        action: 'moisture',
+        plantName: targetPlant.name,
+        species: targetPlant.scientificName,
+        location: targetPlant.location || t('ctxDefaultLocationGarden'),
+        sunlight: targetPlant.sunlight || 'partial_sun',
+        wateringFrequencyDays: targetPlant.wateringFrequencyDays,
+        fertilizingFrequencyDays: 14,
+        soilMoisturePercent: clamped,
+        notes: t('ctxOfflineMoistureNote', { pct: clamped, name: targetPlant.name }),
+        occurredAtIso: now,
+      });
+    }
   };
 
   const fertilizePlant = (id: string, notes?: string) => {
     const now = new Date().toISOString();
+    let targetPlant: Plant | undefined;
     setPlants(prev =>
       prev.map(p => {
         if (p.id !== id) return p;
         const newLog: CareLog = {
-          id: `cl-${Date.now()}`,
+          id: generateClientUniqueId('cl'),
           plantId: id,
           date: now,
           type: 'fertilize',
-          notes: notes || 'Bón phân hữu cơ vi sinh'
+          notes: notes || t('ctxFertilizeDefault')
         };
-        return {
+        const updatedPlant: Plant = {
           ...p,
           lastFertilized: now,
           healthScore: Math.min(100, (p.healthScore || 85) + 4),
           careLogs: [newLog, ...(p.careLogs || [])]
         };
+        targetPlant = updatedPlant;
+        return updatedPlant;
       })
     );
+    if (isOffline && targetPlant) {
+      void enqueueOfflinePlantSync({
+        plantId: id,
+        action: 'fertilize',
+        plantName: targetPlant.name,
+        species: targetPlant.scientificName,
+        location: targetPlant.location || t('ctxDefaultLocationGarden'),
+        sunlight: targetPlant.sunlight || 'partial_sun',
+        wateringFrequencyDays: targetPlant.wateringFrequencyDays,
+        fertilizingFrequencyDays: 14,
+        soilMoisturePercent: targetPlant.soilMoisturePercent ?? 60,
+        notes: notes || t('ctxOfflineFertilizeNote', { name: targetPlant.name }),
+        occurredAtIso: now,
+      });
+    }
   };
 
   const addGrowthEntry = (plantId: string, entry: Omit<GrowthEntry, 'id' | 'plantId'>) => {
@@ -624,7 +894,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (p.id !== plantId) return p;
         const newEntry: GrowthEntry = {
           ...entry,
-          id: `g-${Date.now()}`,
+          id: generateClientUniqueId('g'),
           plantId
         };
         return {
@@ -642,7 +912,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (p.id !== plantId) return p;
         const newLog: CareLog = {
           ...log,
-          id: `cl-${Date.now()}`,
+          id: generateClientUniqueId('cl'),
           plantId
         };
         return {
@@ -657,7 +927,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [posts, setPosts] = useState<CommunityPost[]>(() => {
     try {
       const saved = localStorage.getItem('nongtro_posts');
-      if (saved) return JSON.parse(saved);
+      if (saved) {
+        const parsed = JSON.parse(saved) as CommunityPost[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const existingIds = new Set(parsed.map(p => p.id));
+          const newDefaults = INITIAL_POSTS.filter(
+            p => !existingIds.has(p.id) && p.category === 'produce_trade'
+          );
+          return newDefaults.length > 0 ? [...newDefaults, ...parsed] : parsed;
+        }
+      }
     } catch (e) {
       console.error(e);
     }
@@ -672,8 +951,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const newPost: CommunityPost = {
       ...newPostData,
       id: `post-${Date.now()}`,
-      createdAt: 'Vừa xong',
+      createdAt: t('justNow'),
+      createdAtMs: Date.now(),
       likes: 1,
+      sharesCount: 0,
       isLiked: true,
       comments: []
     };
@@ -689,6 +970,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ...p,
           isLiked,
           likes: isLiked ? p.likes + 1 : Math.max(0, p.likes - 1)
+        };
+      })
+    );
+  };
+
+  const sharePost = (id: string) => {
+    setPosts(prev =>
+      prev.map(p => (p.id === id ? { ...p, sharesCount: (p.sharesCount || 0) + 1 } : p))
+    );
+  };
+
+  const updatePostTradeStatus = (postId: string, status: 'open' | 'reserved' | 'sold') => {
+    setPosts(prev =>
+      prev.map(p => {
+        if (p.id !== postId || !p.tradeDetails) return p;
+        return {
+          ...p,
+          tradeDetails: {
+            ...p.tradeDetails,
+            tradeStatus: status
+          }
         };
       })
     );
@@ -728,7 +1030,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addComment = (
     postId: string,
     content: string,
-    authorName: string = 'Tôi (Nhà nông)',
+    authorName: string = t('ctxCommentSelf'),
     options?: { isExpert?: boolean; isHelpfulSolution?: boolean; images?: string[] }
   ) => {
     setPosts(prev =>
@@ -737,11 +1039,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const newC = {
           id: `c-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
           author: authorName,
-          avatar: options?.isExpert
-            ? 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&q=80'
-            : 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=150&q=80',
+          avatar: '',
           content,
-          createdAt: 'Vừa xong',
+          createdAt: t('justNow'),
           isExpert: options?.isExpert || false,
           isHelpfulSolution: options?.isHelpfulSolution || false,
           likes: 0,
@@ -753,6 +1053,69 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           comments: [...p.comments, newC]
         };
       })
+    );
+  };
+
+  // User Social Profile & Direct Produce Trade Inquiries (local fallback + Firestore sync)
+  const [userSocialProfile, setUserSocialProfile] = useState<UserSocialProfile>(() => {
+    try {
+      const saved = localStorage.getItem('nongtro_social_profile');
+      if (saved) return JSON.parse(saved);
+    } catch (e) {
+      console.error(e);
+    }
+    return {
+      role: 'farmer',
+      regionLabel: 'TP. Hồ Chí Minh',
+      bio: '',
+      specialtyCrops: [translate(language, 'ctxDefaultSpecialtyVeg'), translate(language, 'ctxDefaultSpecialtyFruit')],
+      socialChannels: {},
+      autoCrossPost: true
+    };
+  });
+
+  useEffect(() => {
+    localStorage.setItem('nongtro_social_profile', JSON.stringify(userSocialProfile));
+  }, [userSocialProfile]);
+
+  const updateUserSocialProfile = (profile: UserSocialProfile) => {
+    setUserSocialProfile(profile);
+  };
+
+  const [localTradeInquiries, setLocalTradeInquiries] = useState<ForumTradeInquiry[]>(() => {
+    try {
+      const saved = localStorage.getItem('nongtro_trade_inquiries');
+      if (saved) return JSON.parse(saved);
+    } catch (e) {
+      console.error(e);
+    }
+    return [];
+  });
+
+  useEffect(() => {
+    localStorage.setItem('nongtro_trade_inquiries', JSON.stringify(localTradeInquiries));
+  }, [localTradeInquiries]);
+
+  const addLocalTradeInquiry = (
+    inquiryData: Omit<ForumTradeInquiry, 'id' | 'createdAt' | 'status'>
+  ): ForumTradeInquiry => {
+    const item: ForumTradeInquiry = {
+      ...inquiryData,
+      id: `inq-${Date.now()}`,
+      status: 'pending',
+      createdAt: new Date().toLocaleString(),
+      createdAtMs: Date.now()
+    };
+    setLocalTradeInquiries(prev => [item, ...prev]);
+    return item;
+  };
+
+  const updateLocalTradeInquiryStatus = (
+    inquiryId: string,
+    status: ForumTradeInquiry['status']
+  ) => {
+    setLocalTradeInquiries(prev =>
+      prev.map(item => (item.id === inquiryId ? { ...item, status } : item))
     );
   };
 
@@ -816,7 +1179,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ...itemData,
       id: `seed-${Date.now()}`,
       status: 'available',
-      dateListed: 'Vừa đăng'
+      dateListed: t('ctxPostJustListed')
     };
     setSeedItems(prev => [newItem, ...prev]);
   };
@@ -892,11 +1255,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const clearCart = () => setCart([]);
 
-  // Market Orders state with localStorage
+  // Market Orders state (AES-256-GCM encrypted in client vault)
+  const vaultHydratedRef = React.useRef<boolean>(false);
+
   const [marketOrders, setMarketOrders] = useState<MarketOrder[]>(() => {
     try {
       const saved = localStorage.getItem('nongtro_orders');
-      if (saved) return JSON.parse(saved);
+      if (saved && !isEncryptedEnvelope(saved)) return JSON.parse(saved);
     } catch (e) {
       console.error(e);
     }
@@ -904,13 +1269,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   useEffect(() => {
-    localStorage.setItem('nongtro_orders', JSON.stringify(marketOrders));
+    if (!vaultHydratedRef.current || getVaultStatusSnapshot().pinLocked) return;
+    writeVaultJson('nongtro_orders', marketOrders)
+      .then(ok => {
+        if (ok) window.dispatchEvent(new Event('nongtro-vault-updated'));
+      })
+      .catch(() => {});
   }, [marketOrders]);
 
   const placeMarketOrder = (orderData: Omit<MarketOrder, 'id' | 'createdAt' | 'trackingCode' | 'escrowProtectionCode'>): MarketOrder => {
     const prefix = orderData.shippingCarrier.toUpperCase();
     const randomId = Math.floor(1000 + Math.random() * 9000);
-    const dateStr = new Date().toLocaleDateString('vi-VN', {
+    const dateStr = new Date().toLocaleDateString(localeTag, {
       day: '2-digit',
       month: '2-digit',
       year: 'numeric',
@@ -941,7 +1311,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const newRev: ProductReview = {
       ...review,
       id: `rev-${Date.now()}`,
-      date: new Date().toLocaleDateString('vi-VN')
+      date: new Date().toLocaleDateString(localeTag)
     };
 
     setMarketItems(prev =>
@@ -961,11 +1331,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
-  // Farm Transactions & Financials
+  // Farm Transactions & Financials (AES-256-GCM encrypted in client vault)
   const [transactions, setTransactions] = useState<FarmTransaction[]>(() => {
     try {
       const saved = localStorage.getItem('nongtro_txs');
-      if (saved) return JSON.parse(saved);
+      if (saved && !isEncryptedEnvelope(saved)) return JSON.parse(saved);
     } catch (e) {
       console.error(e);
     }
@@ -973,7 +1343,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   useEffect(() => {
-    localStorage.setItem('nongtro_txs', JSON.stringify(transactions));
+    if (!vaultHydratedRef.current || getVaultStatusSnapshot().pinLocked) return;
+    writeVaultJson('nongtro_txs', transactions)
+      .then(ok => {
+        if (ok) window.dispatchEvent(new Event('nongtro-vault-updated'));
+      })
+      .catch(() => {});
   }, [transactions]);
 
   const addTransaction = (tx: Omit<FarmTransaction, 'id'>) => {
@@ -988,25 +1363,250 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setTransactions(prev => prev.filter(t => t.id !== id));
   };
 
-  // Farm Location (defined before weather so live weather uses coordinates)
+  const DEFAULT_FARM_LOCATION = {
+    name: 'Vườn Nhà Xanh - Khu Vực Canh Tác Hóc Môn',
+    address: 'Khu Vực Canh Tác Mẫu, Huyện Hóc Môn, TP. Hồ Chí Minh',
+    lat: 10.8872,
+    lng: 106.5921
+  };
+
+  // Farm Location (AES-256-GCM encrypted in client vault; defined before weather so live weather uses coordinates)
   const [farmLocation, setFarmLocation] = useState(() => {
     try {
       const saved = localStorage.getItem('nongtro_loc');
-      if (saved) return JSON.parse(saved);
+      if (saved && !isEncryptedEnvelope(saved)) return JSON.parse(saved);
     } catch (e) {
       console.error(e);
     }
-    return {
-      name: 'Vườn Nhà Xanh - Khu Vực Canh Tác Hóc Môn',
-      address: 'Đường Song Hành, Huyện Hóc Môn, TP. Hồ Chí Minh',
-      lat: 10.8872,
-      lng: 106.5921
-    };
+    return DEFAULT_FARM_LOCATION;
   });
+
+  useEffect(() => {
+    if (!vaultHydratedRef.current || getVaultStatusSnapshot().pinLocked) return;
+    writeVaultJson('nongtro_loc', farmLocation)
+      .then(ok => {
+        if (ok) window.dispatchEvent(new Event('nongtro-vault-updated'));
+      })
+      .catch(() => {});
+  }, [farmLocation]);
+
+  const reloadEncryptedVault = React.useCallback(async () => {
+    try {
+      const [ordersRes, txsRes, locRes] = await Promise.all([
+        readVaultJson<MarketOrder[]>('nongtro_orders', INITIAL_ORDERS),
+        readVaultJson<FarmTransaction[]>('nongtro_txs', INITIAL_TRANSACTIONS),
+        readVaultJson<typeof DEFAULT_FARM_LOCATION>('nongtro_loc', DEFAULT_FARM_LOCATION)
+      ]);
+
+      if (!ordersRes.locked) {
+        setMarketOrders(ordersRes.value);
+        if (ordersRes.wasLegacyPlaintext || !ordersRes.wasEncrypted) {
+          await writeVaultJson('nongtro_orders', ordersRes.value);
+        }
+      }
+      if (!txsRes.locked) {
+        setTransactions(txsRes.value);
+        if (txsRes.wasLegacyPlaintext || !txsRes.wasEncrypted) {
+          await writeVaultJson('nongtro_txs', txsRes.value);
+        }
+      }
+      if (!locRes.locked) {
+        setFarmLocation(locRes.value);
+        if (locRes.wasLegacyPlaintext || !locRes.wasEncrypted) {
+          await writeVaultJson('nongtro_loc', locRes.value);
+        }
+      }
+    } catch (err) {
+      console.warn('Vault hydration warning:', err);
+    } finally {
+      vaultHydratedRef.current = true;
+      window.dispatchEvent(new Event('nongtro-vault-updated'));
+    }
+  }, []);
+
+  useEffect(() => {
+    reloadEncryptedVault();
+  }, [reloadEncryptedVault]);
+
+  const resetStateAfterErasure = React.useCallback(() => {
+    vaultHydratedRef.current = false;
+    setPlants(INITIAL_PLANTS);
+    setPosts(INITIAL_POSTS);
+    setSeedItems(SEED_EXCHANGE_ITEMS);
+    setCart([]);
+    setMarketOrders([]);
+    setTransactions([]);
+    setFarmLocation(DEFAULT_FARM_LOCATION);
+    setExpertThreads(INITIAL_EXPERT_THREADS);
+    setExpertQAQuestions(INITIAL_EXPERT_QA);
+    window.dispatchEvent(new Event('nongtro-vault-updated'));
+  }, []);
+
+  const DEFAULT_FARMS: FarmProfile[] = React.useMemo(
+    () => [
+      {
+        id: 'farm-hocmon',
+        name: 'Vườn Nhà Xanh · Hóc Môn',
+        region: 'TP. Hồ Chí Minh / ĐBSCL',
+        address: 'Huyện Hóc Môn, TP. Hồ Chí Minh',
+        lat: 10.8872,
+        lng: 106.5921,
+        areaLabel: '250 m²',
+        farmType: 'home',
+        weatherCityKey: 'Đồng Bằng Sông Cửu Long / TP.HCM',
+      },
+      {
+        id: 'farm-dalat',
+        name: 'Nhà Kính Đà Lạt · Lâm Đồng',
+        region: 'Đà Lạt & Tây Nguyên',
+        address: 'Phường 8, TP. Đà Lạt, Lâm Đồng',
+        lat: 11.9404,
+        lng: 108.4583,
+        areaLabel: '1.8 ha',
+        farmType: 'enterprise',
+        weatherCityKey: 'Đà Lạt & Tây Nguyên',
+      },
+      {
+        id: 'farm-cantho',
+        name: 'Trang Trại Sông Hậu · Cần Thơ',
+        region: 'Cần Thơ & Miền Tây',
+        address: 'Huyện Phong Điền, TP. Cần Thơ',
+        lat: 10.0452,
+        lng: 105.7469,
+        areaLabel: '0.8 ha',
+        farmType: 'farm',
+        weatherCityKey: 'Cần Thơ & Miền Tây',
+      },
+      {
+        id: 'farm-hanoi',
+        name: 'Vườn Sinh Thái Hồng Hà · Hà Nội',
+        region: 'Hà Nội & Miền Bắc',
+        address: 'Gia Lâm, TP. Hà Nội',
+        lat: 21.0285,
+        lng: 105.8542,
+        areaLabel: '600 m²',
+        farmType: 'farm',
+        weatherCityKey: 'Hà Nội & Miền Bắc',
+      },
+    ],
+    []
+  );
+
+  const [customFarms, setCustomFarms] = useState<FarmProfile[]>(() => {
+    try {
+      const saved = localStorage.getItem('nongtro_custom_farms_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+
+  const farms = React.useMemo(() => [...DEFAULT_FARMS, ...customFarms], [DEFAULT_FARMS, customFarms]);
+
+  const [activeFarmId, setActiveFarmId] = useState<string>(() => {
+    try {
+      return localStorage.getItem('nongtro_active_farm_id_v1') || 'farm-hocmon';
+    } catch {
+      return 'farm-hocmon';
+    }
+  });
+
+  const activeFarm = React.useMemo(
+    () => farms.find(f => f.id === activeFarmId) || farms[0],
+    [farms, activeFarmId]
+  );
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('nongtro_custom_farms_v1', JSON.stringify(customFarms));
+    } catch {}
+  }, [customFarms]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('nongtro_active_farm_id_v1', activeFarmId);
+    } catch {}
+  }, [activeFarmId]);
+
+  const selectFarm = (farmId: string) => {
+    const target = farms.find(f => f.id === farmId);
+    if (!target) return;
+    setActiveFarmId(target.id);
+    setFarmLocation({
+      name: target.name,
+      address: target.address,
+      lat: target.lat,
+      lng: target.lng,
+    });
+    setWeatherCity(target.weatherCityKey);
+  };
+
+  const addCustomFarm = (input: {
+    name: string;
+    region: string;
+    areaLabel: string;
+    farmType: FarmProfile['farmType'];
+    weatherCityKey: string;
+  }): FarmProfile => {
+    const coords = CITY_COORDS_MAP[input.weatherCityKey] || { lat: 10.8231, lng: 106.6297 };
+    const created: FarmProfile = {
+      id: `farm-custom-${Date.now()}`,
+      name: input.name.trim(),
+      region: input.region.trim() || input.weatherCityKey,
+      address: input.region.trim() || input.weatherCityKey,
+      lat: coords.lat,
+      lng: coords.lng,
+      areaLabel: input.areaLabel.trim() || '500 m²',
+      farmType: input.farmType,
+      weatherCityKey: input.weatherCityKey,
+      isCustom: true,
+    };
+    setCustomFarms(prev => [...prev, created]);
+    setActiveFarmId(created.id);
+    setFarmLocation({
+      name: created.name,
+      address: created.address,
+      lat: created.lat,
+      lng: created.lng,
+    });
+    setWeatherCity(created.weatherCityKey);
+    return created;
+  };
 
   // Real-time Weather & Extreme Hazard Monitoring
   const [weather, setWeather] = useState<WeatherCondition>(CURRENT_WEATHER);
-  const [weatherAlerts, setWeatherAlerts] = useState<WeatherAlert[]>(WEATHER_ALERTS);
+  const [rawWeatherAlerts, setWeatherAlerts] = useState<WeatherAlert[]>(WEATHER_ALERTS);
+  const [dismissedAlerts, setDismissedAlerts] = useState<{
+    weatherIds: string[];
+    irrigationIds: string[];
+    pestIds: string[];
+  }>(() => {
+    try {
+      const saved = sessionStorage.getItem('nongtro_dismissed_urgent_alerts_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return {
+          weatherIds: Array.isArray(parsed.weatherIds) ? parsed.weatherIds : [],
+          irrigationIds: Array.isArray(parsed.irrigationIds) ? parsed.irrigationIds : [],
+          pestIds: Array.isArray(parsed.pestIds) ? parsed.pestIds : [],
+        };
+      }
+    } catch {}
+    return { weatherIds: [], irrigationIds: [], pestIds: [] };
+  });
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('nongtro_dismissed_urgent_alerts_v1', JSON.stringify(dismissedAlerts));
+    } catch {}
+  }, [dismissedAlerts]);
+
+  const weatherAlerts = React.useMemo(
+    () => rawWeatherAlerts.filter(a => !dismissedAlerts.weatherIds.includes(a.id)),
+    [rawWeatherAlerts, dismissedAlerts.weatherIds]
+  );
   const [liveCropRecommendations, setLiveCropRecommendations] = useState(DEFAULT_CROP_RECOMMENDATIONS);
   const [isWeatherLoading, setIsWeatherLoading] = useState<boolean>(false);
   const [lastWeatherSyncAt, setLastWeatherSyncAt] = useState<string | null>(null);
@@ -1027,6 +1627,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       localStorage.setItem('nongtro_weather_thresholds', JSON.stringify(weatherAlertThresholds));
     } catch {}
   }, [weatherAlertThresholds]);
+
+  // Maintain rolling local weather history ring buffer for adaptive care scheduling
+  useEffect(() => {
+    recordWeatherSnapshot(weather);
+  }, [weather.city, weather.temp, weather.humidity, weather.rainfallMm, weather.windSpeedKmH, weather.uvIndex, weather.condition]);
 
   // Sync weather preferences with Firebase Firestore when authenticated
   useEffect(() => {
@@ -1058,7 +1663,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const targetLng = coords?.lng ?? mappedCoords?.lng ?? farmLocation.lng ?? 106.5921;
 
     if (isOffline) {
-      setWeatherError('Đang ở chế độ ngoại tuyến — hiển thị dữ liệu gần nhất.');
+      setWeatherError(t('ctxWeatherOfflineCached'));
       return;
     }
 
@@ -1078,7 +1683,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           plants: plants.map(p => ({ id: p.id, name: p.name, category: p.category })),
         }),
       });
-      if (!response.ok) throw new Error('Không thể lấy dữ liệu thời tiết thực tế.');
+      if (!response.ok) throw new Error(t('ctxWeatherFetchFailed'));
       const data = await response.json();
       if (data?.weather) {
         setWeather(data.weather);
@@ -1091,7 +1696,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       setLastWeatherSyncAt(data?.syncedAt || new Date().toISOString());
     } catch (err: any) {
-      setWeatherError(err?.message || 'Không thể kết nối trạm thời tiết lúc này.');
+      setWeatherError(err?.message || t('ctxWeatherConnectFailed'));
     } finally {
       setIsWeatherLoading(false);
     }
@@ -1174,9 +1779,78 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     setActiveWeatherPreset(preset);
-    const nowTimeLabel = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
-    const plantNames = plants.slice(0, 4).map(p => p.name).join(', ') || 'Rau ăn lá, cây ăn trái, chậu ban công';
+    const nowTimeLabel = new Date().toLocaleTimeString(localeTag, { hour: '2-digit', minute: '2-digit' });
+    const plantNames = plants.slice(0, 4).map(p => p.name).join(', ') || t('ctxSimStormFallbackPlants');
     const plantIds = plants.slice(0, 4).map(p => p.id);
+
+    const buildSimForecast7d = (mode: 'storm' | 'heatwave' | 'frost') => {
+      const today = new Date();
+      return Array.from({ length: 7 }, (_, i) => {
+        const d = new Date(today);
+        d.setDate(today.getDate() + i);
+        const date = d.toISOString().slice(0, 10);
+        if (mode === 'storm') {
+          const rains = [48, 62, 34, 14, 5, 2, 1];
+          const hums = [94, 96, 90, 82, 76, 72, 70];
+          const winds = [58, 52, 38, 22, 15, 12, 11];
+          const tMax = [27, 26, 28, 30, 31, 32, 32][i];
+          const tMin = [22, 21, 22, 24, 24, 25, 25][i];
+          return {
+            date,
+            tempMax: tMax,
+            tempMin: tMin,
+            tempMean: Number(((tMax + tMin) / 2).toFixed(1)),
+            humidityMean: hums[i],
+            humidityMax: Math.min(99, hums[i] + 4),
+            humidityMin: Math.max(55, hums[i] - 8),
+            precipitationMm: rains[i],
+            windSpeedKmH: winds[i],
+            uvIndexMax: i < 3 ? 2.5 : 6.8,
+            weatherCode: i < 2 ? 95 : i === 2 ? 65 : i === 3 ? 61 : 2,
+            conditionLabel: i < 2 ? t('ctxSimWeatherCondStormSevere') : i === 2 ? t('ctxSimWeatherCondHeavyRain') : i === 3 ? t('ctxSimWeatherCondShowers') : t('ctxSimWeatherCondMildCloudy'),
+            condition: (i < 3 ? 'storm' : i === 3 ? 'rainy' : 'cloudy') as 'storm' | 'rainy' | 'cloudy',
+          };
+        }
+        if (mode === 'heatwave') {
+          const tMaxes = [39, 40, 39, 37, 34, 32, 31];
+          const tMines = [29, 30, 29, 27, 26, 25, 25];
+          const hums = [38, 35, 40, 48, 62, 68, 72];
+          return {
+            date,
+            tempMax: tMaxes[i],
+            tempMin: tMines[i],
+            tempMean: Number(((tMaxes[i] + tMines[i]) / 2).toFixed(1)),
+            humidityMean: hums[i],
+            humidityMax: Math.min(85, hums[i] + 15),
+            humidityMin: Math.max(25, hums[i] - 10),
+            precipitationMm: i >= 5 ? 4.5 : 0,
+            windSpeedKmH: 14,
+            uvIndexMax: i < 4 ? 11.2 : 7.8,
+            weatherCode: i < 5 ? 0 : 2,
+            conditionLabel: i < 4 ? t('ctxSimWeatherCondHeatwave') : t('ctxSimWeatherCondSunnyWarm'),
+            condition: (i < 4 ? 'heatwave' : 'sunny') as 'heatwave' | 'sunny',
+          };
+        }
+        const tMaxes = [15, 13, 14, 18, 22, 24, 25];
+        const tMines = [9, 7, 8, 11, 15, 17, 18];
+        const hums = [88, 91, 86, 79, 74, 72, 70];
+        return {
+          date,
+          tempMax: tMaxes[i],
+          tempMin: tMines[i],
+          tempMean: Number(((tMaxes[i] + tMines[i]) / 2).toFixed(1)),
+          humidityMean: hums[i],
+          humidityMax: Math.min(98, hums[i] + 6),
+          humidityMin: Math.max(52, hums[i] - 12),
+          precipitationMm: i < 2 ? 2.5 : 0.4,
+          windSpeedKmH: i < 2 ? 24 : 14,
+          uvIndexMax: i < 3 ? 3.0 : 5.8,
+          weatherCode: i < 2 ? 53 : 2,
+          conditionLabel: i < 3 ? t('ctxSimWeatherCondFrost') : t('ctxSimWeatherCondMildCloudy'),
+          condition: (i < 3 ? 'frost' : 'cloudy') as 'frost' | 'cloudy',
+        };
+      });
+    };
 
     if (preset === 'storm') {
       const simWeather: WeatherCondition = {
@@ -1188,24 +1862,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         uvIndex: 2,
         condition: 'storm',
         isLive: false,
-        dataSource: 'Kịch bản mô phỏng Bão & Mưa Lớn',
+        dataSource: t('ctxSimStormSource'),
         syncedAt: new Date().toISOString(),
-        forecastSummary: 'Cảnh báo khẩn cấp: Mưa dông kéo dài kèm gió giật 58 km/h trong 6 giờ tới, nguy cơ ngập úng cục bộ rất cao.',
+        forecastSummary: t('ctxSimStormSummary'),
+        forecast7d: buildSimForecast7d('storm'),
       };
       const simAlert: WeatherAlert = {
         id: 'sim-hazard-storm',
         level: 'danger',
         hazardType: 'storm',
-        title: 'KHẨN CẤP: Bão Mưa Lớn 48mm & Gió Giật 58 km/h',
-        description: 'Mưa xối xả kết hợp gió giật mạnh dễ làm gãy cành, đổ ngã chậu cao và ngập úng rễ cây trong 2 giờ tới.',
+        title: t('ctxSimStormTitle'),
+        description: t('ctxSimStormDesc'),
         affectedPlants: plantNames,
         vulnerablePlantIds: plantIds,
-        recommendedAction: 'Chuyển ngay chậu nhỏ vào mái hiên, khơi thông rãnh thoát nước, cắm cọc gia cố giàn leo và ngưng tưới nước.',
-        peakMetricLabel: 'Mưa 48mm · Gió 58 km/h',
-        timestamp: `Mô phỏng ${nowTimeLabel}`,
+        recommendedAction: t('ctxSimStormAction'),
+        peakMetricLabel: t('ctxSimStormPeak'),
+        timestamp: t('ctxSimTimestamp', { time: nowTimeLabel }),
       };
       setWeather(simWeather);
       setWeatherAlerts([simAlert]);
+      setDismissedAlerts(prev => ({
+        ...prev,
+        weatherIds: prev.weatherIds.filter(id => id !== simAlert.id),
+      }));
       pushInAppToast({ level: 'danger', title: simAlert.title, body: simAlert.recommendedAction });
       await sendExtremeWeatherNotification(simAlert, simWeather, { force: true });
       return;
@@ -1221,24 +1900,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         uvIndex: 11.2,
         condition: 'heatwave',
         isLive: false,
-        dataSource: 'Kịch bản mô phỏng Nắng Nóng 39°C',
+        dataSource: t('ctxSimHeatSource'),
         syncedAt: new Date().toISOString(),
-        forecastSummary: 'Cảnh báo nắng nóng gay gắt 39°C, chỉ số UV 11.2 cực đại từ 10h đến 16h khiến đất bốc hơi cực nhanh.',
+        forecastSummary: t('ctxSimHeatSummary'),
+        forecast7d: buildSimForecast7d('heatwave'),
       };
       const simAlert: WeatherAlert = {
         id: 'sim-hazard-heatwave',
         level: 'danger',
         hazardType: 'heatwave',
-        title: 'KHẨN CẤP: Nắng Nóng Cực Đoan 39°C & Chỉ Số UV 11.2',
-        description: 'Nhiệt độ vượt ngưỡng an toàn làm cháy mép lá, héo rũ đột ngột và sốc nhiệt bộ rễ cây trồng chậu.',
+        title: t('ctxSimHeatTitle'),
+        description: t('ctxSimHeatDesc'),
         affectedPlants: plantNames,
         vulnerablePlantIds: plantIds,
-        recommendedAction: 'Căng lưới đen giảm nắng 60%, phủ lớp xơ dừa/rơm ẩm lên mặt chậu, tưới bổ sung vào lúc 6h sáng và 17h30 chiều.',
-        peakMetricLabel: 'Nhiệt độ 39°C · UV 11.2',
-        timestamp: `Mô phỏng ${nowTimeLabel}`,
+        recommendedAction: t('ctxSimHeatAction'),
+        peakMetricLabel: t('ctxSimHeatPeak'),
+        timestamp: t('ctxSimTimestamp', { time: nowTimeLabel }),
       };
       setWeather(simWeather);
       setWeatherAlerts([simAlert]);
+      setDismissedAlerts(prev => ({
+        ...prev,
+        weatherIds: prev.weatherIds.filter(id => id !== simAlert.id),
+      }));
       pushInAppToast({ level: 'danger', title: simAlert.title, body: simAlert.recommendedAction });
       await sendExtremeWeatherNotification(simAlert, simWeather, { force: true });
       return;
@@ -1253,24 +1937,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       uvIndex: 2.5,
       condition: 'frost',
       isLive: false,
-      dataSource: 'Kịch bản mô phỏng Rét Đậm & Sương Muối',
+      dataSource: t('ctxSimFrostSource'),
       syncedAt: new Date().toISOString(),
-      forecastSummary: 'Cảnh báo không khí lạnh tràn về khiến nhiệt độ ban đêm giảm sâu xuống 9°C kèm sương muối buổi sớm.',
+      forecastSummary: t('ctxSimFrostSummary'),
+      forecast7d: buildSimForecast7d('frost'),
     };
     const simAlert: WeatherAlert = {
       id: 'sim-hazard-frost',
       level: 'danger',
       hazardType: 'frost',
-      title: 'KHẨN CẤP: Rét Đậm 9°C & Nguy Cơ Sương Muối',
-      description: 'Nhiệt độ giảm sâu đột ngột gây co mạch rễ, táp cháy lá non và rụng hoa trên cây nhiệt đới.',
+      title: t('ctxSimFrostTitle'),
+      description: t('ctxSimFrostDesc'),
       affectedPlants: plantNames,
       vulnerablePlantIds: plantIds,
-      recommendedAction: 'Phủ màng nilon giữ ấm ban đêm, bón bổ sung Kali giúp tăng sức chịu rét và tưới rửa sương muối lúc bình minh.',
-      peakMetricLabel: 'Nhiệt độ 9°C',
-      timestamp: `Mô phỏng ${nowTimeLabel}`,
+      recommendedAction: t('ctxSimFrostAction'),
+      peakMetricLabel: t('ctxSimFrostPeak'),
+      timestamp: t('ctxSimTimestamp', { time: nowTimeLabel }),
     };
     setWeather(simWeather);
     setWeatherAlerts([simAlert]);
+    setDismissedAlerts(prev => ({
+      ...prev,
+      weatherIds: prev.weatherIds.filter(id => id !== simAlert.id),
+    }));
     pushInAppToast({ level: 'danger', title: simAlert.title, body: simAlert.recommendedAction });
     await sendExtremeWeatherNotification(simAlert, simWeather, { force: true });
   };
@@ -1296,6 +1985,83 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setInAppToast(prev => (prev?.id === id ? null : prev));
     }, 6500);
   };
+
+  // Offline Outbox Queue & Automatic Cloud Synchronization
+  const [pendingSyncCount, setPendingSyncCount] = useState<number>(0);
+  const [isSyncingOutbox, setIsSyncingOutbox] = useState<boolean>(false);
+  const [lastCloudSyncAt, setLastCloudSyncAt] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem('nongtro_last_cloud_sync_at');
+    } catch {
+      return null;
+    }
+  });
+
+  const refreshPendingOutboxCount = React.useCallback(async () => {
+    try {
+      const items = await getPendingOutboxItems();
+      setPendingSyncCount(items.length);
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    void refreshPendingOutboxCount();
+    return subscribeOutboxChanges(() => {
+      void refreshPendingOutboxCount();
+    });
+  }, [refreshPendingOutboxCount]);
+
+  const syncOfflineOutboxNow = React.useCallback(async (): Promise<number> => {
+    if (isOffline) return 0;
+    const queue = await getPendingOutboxItems();
+    if (queue.length === 0) {
+      setPendingSyncCount(0);
+      return 0;
+    }
+
+    setIsSyncingOutbox(true);
+    try {
+      const summary = await syncOfflineOutbox({ user: user || null });
+      setPendingSyncCount(summary.remainingCount);
+      if (summary.syncedCount > 0) {
+        const nowIso = new Date().toISOString();
+        setLastCloudSyncAt(nowIso);
+        try {
+          localStorage.setItem('nongtro_last_cloud_sync_at', nowIso);
+        } catch {}
+        pushInAppToast({
+          level: 'success',
+          title: translate(language, 'offlineAutoSyncTitle'),
+          body: translate(language, 'offlineAutoSyncBody', {
+            count: String(summary.syncedCount),
+          }),
+        });
+      }
+      return summary.syncedCount;
+    } finally {
+      setIsSyncingOutbox(false);
+    }
+  }, [isOffline, user, language]);
+
+  // Automatically flush IndexedDB outbox when device regains network, turns off offline simulation, focuses tab, or signs in
+  useEffect(() => {
+    if (!authReady || isOffline) return;
+    void syncOfflineOutboxNow();
+  }, [authReady, isOffline, user, syncOfflineOutboxNow]);
+
+  useEffect(() => {
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible' && !isOffline) {
+        void syncOfflineOutboxNow();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+    };
+  }, [isOffline, syncOfflineOutboxNow]);
 
   // Daily Watering Reminder Scheduler
   const [dailyWateringReminder, setDailyWateringReminder] = useState<{
@@ -1349,8 +2115,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (manual) {
         pushInAppToast({
           level: 'success',
-          title: 'Vườn cây đã đủ ẩm hôm nay',
-          body: 'Tất cả cây trồng trong vườn đều đã được tưới đúng lịch trình.',
+          title: t('ctxDailyWaterOkTitle'),
+          body: t('ctxDailyWaterOkBody'),
         });
       }
       return false;
@@ -1360,10 +2126,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setDailyWateringReminder(prev => ({ ...prev, lastTriggeredDate: todayStr }));
 
     const names = targets.slice(0, 3).map(p => p.name).join(', ');
+    const moreText = targets.length > 3 ? t('ctxDailyWaterMore', { count: targets.length - 3 }) : '';
     pushInAppToast({
       level: 'info',
-      title: `Nhắc Tưới Nước Hàng Ngày (${targets.length} cây đến hạn)`,
-      body: `Cần tưới: ${names}${targets.length > 3 ? ` và ${targets.length - 3} cây khác` : ''}.`,
+      title: t('ctxDailyWaterDueTitle', { count: targets.length }),
+      body: t('ctxDailyWaterDueBody', { names, more: moreText }),
     });
 
     return await sendDailyWateringReminderNotification(
@@ -1397,6 +2164,96 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => window.clearInterval(timer);
   }, [dailyWateringReminder.enabled, dailyWateringReminder.time, dailyWateringReminder.lastTriggeredDate, plantsDueForWatering.length]);
 
+  // Journal-Based Smart Reminders & Push Notifications
+  const [journalPushEnabledState, setJournalPushEnabledState] = useState<boolean>(() =>
+    checkJournalPushEnabled()
+  );
+
+  const toggleJournalPushEnabled = async (): Promise<boolean> => {
+    const next = !journalPushEnabledState;
+    if (next && getPushNotificationPermission() !== 'granted') {
+      const granted = await requestPushNotificationPermission();
+      setPushNotificationPermission(getPushNotificationPermission());
+      if (!granted) {
+        setJournalPushEnabledState(false);
+        setJournalPushEnabled(false);
+        return false;
+      }
+    }
+    setJournalPushEnabledState(next);
+    setJournalPushEnabled(next);
+    return next;
+  };
+
+  const triggerJournalSmartRemindersPush = async (
+    manual: boolean = false,
+    explicitReminders?: JournalSmartReminder[]
+  ): Promise<{ sent: boolean; count: number }> => {
+    let targetReminders = explicitReminders;
+    if (!targetReminders) {
+      const snapshotEntries = readJournalReminderSnapshot();
+      targetReminders = evaluateJournalSmartReminders({
+        entries: snapshotEntries,
+        plants,
+        weather,
+        language,
+      });
+    }
+
+    if (targetReminders.length === 0) {
+      if (manual) {
+        pushInAppToast({
+          level: 'success',
+          title: translate(language, 'journalRemindersAllClearTitle'),
+          body: translate(language, 'journalRemindersAllClearBody'),
+        });
+      }
+      return { sent: false, count: 0 };
+    }
+
+    const top = targetReminders[0];
+    if (manual) {
+      pushInAppToast({
+        level: top.urgency === 'urgent' ? 'warning' : 'info',
+        title: top.title,
+        body: `${top.evidenceText} ${top.recommendedAction}`,
+      });
+    }
+
+    const sent = await sendJournalSmartRemindersPush(targetReminders, {
+      force: manual,
+      language,
+    });
+    setPushNotificationPermission(getPushNotificationPermission());
+    return { sent, count: targetReminders.length };
+  };
+
+  useEffect(() => {
+    if (!journalPushEnabledState) return;
+    if (getPushNotificationPermission() !== 'granted') return;
+
+    const runCheck = () => {
+      const snapshotEntries = readJournalReminderSnapshot();
+      const computed = evaluateJournalSmartReminders({
+        entries: snapshotEntries,
+        plants,
+        weather,
+        language,
+      }).filter(r => r.urgency === 'urgent' || r.urgency === 'due');
+
+      if (computed.length > 0) {
+        sendJournalSmartRemindersPush(computed, { force: false, language }).catch(() => {});
+      }
+    };
+
+    const initialTimer = window.setTimeout(runCheck, 8000);
+    const interval = window.setInterval(runCheck, 90 * 1000);
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(interval);
+    };
+  }, [journalPushEnabledState, plants, weather.temp, weather.rainfallMm, language]);
+
   // Auto-dispatch extreme weather push notification on danger alerts
   useEffect(() => {
     if (!weatherPushEnabledState || activeWeatherPreset !== 'live') return;
@@ -1426,6 +2283,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const plantsDueRef = React.useRef(plantsDueForWatering);
   plantsDueRef.current = plantsDueForWatering;
+  const languageRef = React.useRef(language);
+  languageRef.current = language;
 
   useEffect(() => {
     let mounted = true;
@@ -1445,28 +2304,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       },
       onWaterAllAction: () => {
         plantsDueRef.current.forEach(p => {
-          waterPlant(p.id, 'Đánh dấu đã tưới từ thông báo Workbox Service Worker');
+          waterPlant(p.id, translate(languageRef.current, 'ctxSwWaterNote'));
         });
         const todayStr = new Date().toISOString().split('T')[0];
         setDailyWateringReminder(prev => ({ ...prev, lastTriggeredDate: todayStr }));
         pushInAppToast({
           level: 'success',
-          title: 'Đã hoàn tất lịch tưới hôm nay',
-          body: 'Các cây đến hạn tưới đã được cập nhật trạng thái đủ ẩm.',
+          title: translate(languageRef.current, 'ctxSwWaterDoneTitle'),
+          body: translate(languageRef.current, 'ctxSwWaterDoneBody'),
         });
       },
       onWeatherAckAction: () => {
         pushInAppToast({
           level: 'success',
-          title: 'Đã ghi nhận bảo vệ vườn cây',
-          body: 'Tiếp tục theo dõi trạm thời tiết để phòng tránh thời tiết cực đoan.',
+          title: translate(languageRef.current, 'ctxSwWeatherAckTitle'),
+          body: translate(languageRef.current, 'ctxSwWeatherAckBody'),
         });
       },
       onWateringSnoozed: () => {
         pushInAppToast({
           level: 'info',
-          title: 'Đã hoãn nhắc tưới nước 1 giờ',
-          body: 'Workbox Service Worker sẽ nhắc lại bạn sau 60 phút.',
+          title: translate(languageRef.current, 'ctxSwSnoozedTitle'),
+          body: translate(languageRef.current, 'ctxSwSnoozedBody'),
         });
       },
     });
@@ -1552,53 +2411,90 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const dismissAlert = (id: string) => {
-    setWeatherAlerts(prev => prev.filter(a => a.id !== id));
+    setDismissedAlerts(prev =>
+      prev.weatherIds.includes(id) ? prev : { ...prev, weatherIds: [...prev.weatherIds, id] }
+    );
+  };
+
+  const dismissIrrigationAlert = (id: string) => {
+    setDismissedAlerts(prev =>
+      prev.irrigationIds.includes(id)
+        ? prev
+        : { ...prev, irrigationIds: [...prev.irrigationIds, id] }
+    );
+  };
+
+  const dismissPestAlert = (id: string) => {
+    setDismissedAlerts(prev =>
+      prev.pestIds.includes(id) ? prev : { ...prev, pestIds: [...prev.pestIds, id] }
+    );
   };
 
   // Smart Soil Moisture & Weather Irrigation Evaluation
-  const smartIrrigationAlerts: SmartIrrigationAlert[] = plants
-    .filter(p => {
-      const moisture = p.soilMoisturePercent ?? 50;
-      const minThreshold = p.minMoistureThreshold ?? 45;
-      const isHotWeather = weather.temp >= 30;
-      const isDry = moisture <= minThreshold;
-      return isDry || (moisture <= minThreshold + 8 && isHotWeather);
-    })
-    .map(p => {
-      const moisture = p.soilMoisturePercent ?? 50;
-      const minThreshold = p.minMoistureThreshold ?? 45;
-      const isVeryDry = moisture < minThreshold - 8;
-      const isHot = weather.temp >= 31;
-      return {
-        id: `irr-alert-${p.id}`,
-        plantId: p.id,
-        plantName: p.name,
-        plantImage: p.imageUrl,
-        soilMoisture: moisture,
-        minThreshold: minThreshold,
-        currentTemp: weather.temp,
-        urgency: isVeryDry || (moisture <= minThreshold && isHot) ? 'urgent' : 'warning',
-        reason: `Độ ẩm đất đo được ${moisture}% (thấp hơn ngưỡng tối thiểu ${minThreshold}%). Nhiệt độ môi trường ${weather.temp}°C tại ${weather.city.split('/')[0]} đang làm đất bốc hơi nhanh.`,
-        recommendedAction: `Cần tưới ngay ${p.recommendedWaterAmount || '500ml - 1 lít nước'} vào vùng rễ trước khi cây héo rũ.`,
-        timestamp: 'Hôm nay'
-      };
-    });
+  const rawSmartIrrigationAlerts: SmartIrrigationAlert[] = React.useMemo(
+    () =>
+      plants
+        .filter(p => {
+          const moisture = p.soilMoisturePercent ?? 50;
+          const minThreshold = p.minMoistureThreshold ?? 45;
+          const isHotWeather = weather.temp >= 30;
+          const isDry = moisture <= minThreshold;
+          return isDry || (moisture <= minThreshold + 8 && isHotWeather);
+        })
+        .map(p => {
+          const moisture = p.soilMoisturePercent ?? 50;
+          const minThreshold = p.minMoistureThreshold ?? 45;
+          const isVeryDry = moisture < minThreshold - 8;
+          const isHot = weather.temp >= 31;
+          return {
+            id: `irr-alert-${p.id}`,
+            plantId: p.id,
+            plantName: p.name,
+            plantImage: p.imageUrl,
+            soilMoisture: moisture,
+            minThreshold: minThreshold,
+            currentTemp: weather.temp,
+            urgency: isVeryDry || (moisture <= minThreshold && isHot) ? 'urgent' : 'warning',
+            reason: t('ctxIrrReason', {
+              moisture,
+              min: minThreshold,
+              temp: weather.temp,
+              city: weather.city.split('/')[0],
+            }),
+            recommendedAction: t('ctxIrrAction', {
+              amount: p.recommendedWaterAmount || t('ctxIrrDefaultAmount'),
+            }),
+            timestamp: t('ctxIrrToday')
+          };
+        }),
+    [plants, weather.temp, weather.city, t]
+  );
+
+  const smartIrrigationAlerts = React.useMemo(
+    () => rawSmartIrrigationAlerts.filter(a => !dismissedAlerts.irrigationIds.includes(a.id)),
+    [rawSmartIrrigationAlerts, dismissedAlerts.irrigationIds]
+  );
 
   const triggerMoistureNotificationCheck = (manual: boolean = false) => {
     if (smartIrrigationAlerts.length === 0) {
       if (manual) {
         pushInAppToast({
           level: 'success',
-          title: 'Độ ẩm đất đang ổn định',
-          body: 'Không có cây nào bị thiếu ẩm dưới ngưỡng an toàn.',
+          title: t('ctxMoistureOkTitle'),
+          body: t('ctxMoistureOkBody'),
         });
       }
       return;
     }
 
     const topAlert = smartIrrigationAlerts[0];
-    const notifTitle = `💧 Cảnh Báo Tưới Cây: ${topAlert.plantName}`;
-    const notifBody = `Độ ẩm đất chỉ còn ${topAlert.soilMoisture}% (chuẩn: ${topAlert.minThreshold}%), thời tiết ${topAlert.currentTemp}°C. ${topAlert.recommendedAction}`;
+    const notifTitle = t('ctxMoistureAlertTitle', { name: topAlert.plantName });
+    const notifBody = t('ctxMoistureAlertBody', {
+      moisture: topAlert.soilMoisture,
+      min: topAlert.minThreshold,
+      temp: topAlert.currentTemp,
+      action: topAlert.recommendedAction,
+    });
 
     if (manual) {
       pushInAppToast({ level: 'warning', title: notifTitle, body: notifBody });
@@ -1655,9 +2551,61 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // Dynamically calculate weather pest risks for user's tracked plants
-  const weatherPestAlerts = React.useMemo(() => {
+  const rawWeatherPestAlerts = React.useMemo(() => {
     return evaluateWeatherPestRisks(plants, weather);
   }, [plants, weather]);
+
+  const weatherPestAlerts = React.useMemo(
+    () => rawWeatherPestAlerts.filter(a => !dismissedAlerts.pestIds.includes(a.id)),
+    [rawWeatherPestAlerts, dismissedAlerts.pestIds]
+  );
+
+  const dismissAllWeatherAlerts = () => {
+    const ids = rawWeatherAlerts.map(a => a.id);
+    setDismissedAlerts(prev => ({
+      ...prev,
+      weatherIds: Array.from(new Set([...prev.weatherIds, ...ids])),
+    }));
+  };
+
+  const dismissAllIrrigationAlerts = () => {
+    const ids = rawSmartIrrigationAlerts.map(a => a.id);
+    setDismissedAlerts(prev => ({
+      ...prev,
+      irrigationIds: Array.from(new Set([...prev.irrigationIds, ...ids])),
+    }));
+  };
+
+  const dismissAllPestAlerts = () => {
+    const ids = rawWeatherPestAlerts.map(a => a.id);
+    setDismissedAlerts(prev => ({
+      ...prev,
+      pestIds: Array.from(new Set([...prev.pestIds, ...ids])),
+    }));
+  };
+
+  const dismissAllUrgentAlerts = () => {
+    setDismissedAlerts(prev => ({
+      weatherIds: Array.from(new Set([...prev.weatherIds, ...rawWeatherAlerts.map(a => a.id)])),
+      irrigationIds: Array.from(
+        new Set([...prev.irrigationIds, ...rawSmartIrrigationAlerts.map(a => a.id)])
+      ),
+      pestIds: Array.from(new Set([...prev.pestIds, ...rawWeatherPestAlerts.map(a => a.id)])),
+    }));
+  };
+
+  const restoreDismissedAlerts = () => {
+    setDismissedAlerts({ weatherIds: [], irrigationIds: [], pestIds: [] });
+  };
+
+  const dismissedUrgentCount = React.useMemo(() => {
+    const w = rawWeatherAlerts.filter(a => dismissedAlerts.weatherIds.includes(a.id)).length;
+    const i = rawSmartIrrigationAlerts.filter(a =>
+      dismissedAlerts.irrigationIds.includes(a.id)
+    ).length;
+    const p = rawWeatherPestAlerts.filter(a => dismissedAlerts.pestIds.includes(a.id)).length;
+    return w + i + p;
+  }, [rawWeatherAlerts, rawSmartIrrigationAlerts, rawWeatherPestAlerts, dismissedAlerts]);
 
   // Trigger check / dispatch
   const triggerPestPushCheck = async (manual: boolean = false): Promise<boolean> => {
@@ -1732,14 +2680,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     options?: { imageUrl?: string; plant?: Plant; mode?: 'dm' | 'qa' }
   ) => {
     if (isOffline) {
-      const pName = options?.plant?.name || 'cây trồng của bạn';
+      const pName = options?.plant?.name || t('ctxYourCrop');
       return {
-        reply: `[Chế độ ngoại tuyến] Cảm ơn bạn đã gửi thông tin về ${pName}. Khi mất mạng, tôi khuyến nghị bạn kiểm tra độ ẩm đất quanh gốc (${options?.plant?.soilMoisturePercent ?? 50}%), giữ thoát nước tốt và ưu tiên dùng chế phẩm sinh học Trichoderma / dầu Neem. Câu hỏi đã được lưu để đồng bộ ngay khi có mạng.`,
-        prescriptionTitle: `Hướng dẫn nhanh cho ${pName}`,
+        reply: t('ctxExpertOfflineReply', {
+          name: pName,
+          moisture: options?.plant?.soilMoisturePercent ?? 50,
+        }),
+        prescriptionTitle: t('ctxExpertOfflineTitle', { name: pName }),
         recommendations: [
-          'Kiểm tra mặt dưới lá và vùng cổ rễ vào buổi sáng mát.',
-          'Chỉ tưới nước khi 2-3cm đất mặt đã se khô để tránh úng rễ.',
-          'Bổ sung phân trùn quế hoặc vi sinh đối kháng định kỳ 14 ngày/lần.'
+          t('ctxExpertOfflineRec1'),
+          t('ctxExpertOfflineRec2'),
+          t('ctxExpertOfflineRec3')
         ],
         suggestedCareType: 'pest_control' as const,
         followUpDays: 5
@@ -1764,14 +2715,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const data = await res.json();
       return data.result;
     } catch {
-      const pName = options?.plant?.name || 'cây trồng của bạn';
+      const pName = options?.plant?.name || t('ctxYourCrop');
       return {
-        reply: `Chào bạn, tôi là ${expert.name}. Tôi đã tiếp nhận câu hỏi về ${pName}. Bạn hãy theo dõi độ ẩm đất và áp dụng các bước chăm sóc hữu cơ bên dưới rồi báo lại tiến triển cho tôi sau vài ngày nhé.`,
-        prescriptionTitle: `Khuyến nghị từ ${expert.name}`,
+        reply: t('ctxExpertFallbackReply', { expert: expert.name, name: pName }),
+        prescriptionTitle: t('ctxExpertFallbackTitle', { expert: expert.name }),
         recommendations: [
-          'Kiểm tra độ thông thoáng tán lá và khả năng thoát nước của chậu/luống.',
-          'Ưu tiên bổ sung phân hữu cơ hoai mục hoặc chế phẩm vi sinh Trichoderma.',
-          'Theo dõi sát diễn biến lá non trong 3-5 ngày tới.'
+          t('ctxExpertFallbackRec1'),
+          t('ctxExpertFallbackRec2'),
+          t('ctxExpertFallbackRec3')
         ],
         suggestedCareType: 'fertilize' as const,
         followUpDays: 5
@@ -1785,7 +2736,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     options?: { imageUrl?: string; plant?: Plant }
   ) => {
     const expert = AGRI_EXPERTS.find(e => e.id === expertId) || AGRI_EXPERTS[0];
-    const nowTime = new Date().toLocaleTimeString('vi-VN', {
+    const nowTime = new Date().toLocaleTimeString(localeTag, {
       hour: '2-digit',
       minute: '2-digit'
     });
@@ -1798,11 +2749,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (options?.plant) {
       const p = options.plant;
       const latest = p.growthHistory[p.growthHistory.length - 1];
+      const heightSuffix = latest ? t('ctxPlantHeightSuffix', { height: latest.heightCm }) : '';
       attachments.push({
         type: 'plant_report',
         plantId: p.id,
         plantName: p.name,
-        summary: `Sức khỏe ${p.healthScore}% · Độ ẩm đất ${p.soilMoisturePercent ?? 50}%${latest ? ` · Cao ${latest.heightCm}cm` : ''}`
+        summary: t('ctxPlantReportSummary', {
+          health: p.healthScore,
+          moisture: p.soilMoisturePercent ?? 50,
+          height: heightSuffix,
+        })
       });
     }
 
@@ -1810,7 +2766,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       id: `em-${Date.now()}-u`,
       threadId,
       sender: 'user',
-      senderName: 'Tôi (Nhà nông)',
+      senderName: t('ctxCommentSelf'),
       content,
       timestamp: nowTime,
       isRead: true,
@@ -1831,7 +2787,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             ? {
                 ...t,
                 status: 'active',
-                lastMessageAt: 'Vừa xong',
+                lastMessageAt: translate(languageRef.current, 'justNow'),
                 linkedPlantId: options?.plant?.id || t.linkedPlantId,
                 unreadCount: 0,
                 messages: [...t.messages, userMsg]
@@ -1842,7 +2798,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const newThread: ExpertThread = {
         id: threadId,
         expertId,
-        lastMessageAt: 'Vừa xong',
+        lastMessageAt: t('justNow'),
         unreadCount: 0,
         status: 'active',
         linkedPlantId: options?.plant?.id,
@@ -1859,7 +2815,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         mode: 'dm'
       });
 
-      const replyTime = new Date().toLocaleTimeString('vi-VN', {
+      const replyTime = new Date().toLocaleTimeString(localeTag, {
         hour: '2-digit',
         minute: '2-digit'
       });
@@ -1870,7 +2826,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           type: 'care_prescription',
           plantId: options?.plant?.id || existingThread?.linkedPlantId,
           plantName: options?.plant?.name,
-          title: advice.prescriptionTitle || 'Phác đồ chăm sóc cá nhân hóa',
+          title: advice.prescriptionTitle || t('ctxExpertDefaultPrescriptionTitle'),
           recommendations: advice.recommendations,
           suggestedCareType: advice.suggestedCareType || 'pest_control'
         });
@@ -1882,7 +2838,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         sender: 'expert',
         senderName: expert.name,
         senderAvatar: expert.avatar,
-        content: advice?.reply || 'Tôi đã xem thông tin của bạn và gửi kèm hướng dẫn chăm sóc chi tiết bên dưới.',
+        content: advice?.reply || t('ctxExpertDefaultReply'),
         timestamp: replyTime,
         isRead: true,
         attachments: expertAttachments.length > 0 ? expertAttachments : undefined
@@ -1893,7 +2849,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           t.expertId === expertId
             ? {
                 ...t,
-                lastMessageAt: 'Vừa xong',
+                lastMessageAt: translate(languageRef.current, 'justNow'),
                 messages: [...t.messages, expertMsg]
               }
             : t
@@ -1936,8 +2892,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const chosenExpert =
       AGRI_EXPERTS.find(e => e.id === payload.targetExpertId) || AGRI_EXPERTS[0];
     const latest = payload.plant?.growthHistory[payload.plant.growthHistory.length - 1];
+    const reportMetrics = latest
+      ? t('ctxQaReportMetrics', { height: latest.heightCm, leaves: latest.leafCount })
+      : '';
     const reportSummary = payload.plant
-      ? `${latest ? `Chiều cao: ${latest.heightCm}cm · ${latest.leafCount} lá · ` : ''}Sức khỏe: ${payload.plant.healthScore}% · Độ ẩm đất: ${payload.plant.soilMoisturePercent ?? 50}%`
+      ? t('ctxQaReportSummary', {
+          metrics: reportMetrics,
+          health: payload.plant.healthScore,
+          moisture: payload.plant.soilMoisturePercent ?? 50,
+        })
       : undefined;
 
     const newQ: ExpertQAQuestion = {
@@ -1946,9 +2909,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       category: payload.category,
       plantId: payload.plant?.id,
       plantName: payload.plant?.name,
-      authorName: 'Tôi (Chủ Vườn ' + farmLocation.name.split('-')[0].trim() + ')',
+      authorName: `${t('ctxAuthorSelfPrefix')} (${farmLocation.name.split('-')[0].trim()})`,
       location: farmLocation.address.split(',')[0],
-      createdAt: 'Vừa xong',
+      createdAt: t('justNow'),
       content: payload.content,
       images: payload.images || (payload.plant ? [payload.plant.imageUrl] : undefined),
       attachedReportSummary: reportSummary,
@@ -1979,10 +2942,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         expertTitle: chosenExpert.title,
         expertAvatar: chosenExpert.avatar,
         organization: chosenExpert.organization,
-        content: advice?.reply || 'Cảm ơn câu hỏi của bạn. Dưới đây là hướng dẫn xử lý từ chuyên gia.',
+        content: advice?.reply || t('ctxExpertQaFallbackReply'),
         recommendations: advice?.recommendations || [],
         followUpDays: advice?.followUpDays || 5,
-        createdAt: 'Vừa xong',
+        createdAt: t('justNow'),
         helpfulCount: 1,
         isMarkedHelpful: false
       };
@@ -2015,7 +2978,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }));
       const advice = await fetchExpertAdvice(
         expert,
-        `Câu hỏi bổ sung cho chủ đề "${question.title}": ${content}`,
+        t('ctxQaFollowUpPrompt', { title: question.title, content }),
         history,
         { plant: linkedPlant, mode: 'qa' }
       );
@@ -2027,10 +2990,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         expertTitle: expert.title,
         expertAvatar: expert.avatar,
         organization: expert.organization,
-        content: `Phản hồi câu hỏi bổ sung ("${content}"):\n${advice?.reply || ''}`,
+        content: t('ctxQaFollowUpReply', { content, reply: advice?.reply || '' }),
         recommendations: advice?.recommendations || [],
         followUpDays: advice?.followUpDays || 3,
-        createdAt: 'Vừa xong',
+        createdAt: t('justNow'),
         helpfulCount: 0,
         isMarkedHelpful: false
       };
@@ -2098,6 +3061,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         toggleSimulatedOffline,
         cacheMetadata,
         syncCache,
+        pendingSyncCount,
+        isSyncingOutbox,
+        lastCloudSyncAt,
+        syncOfflineOutboxNow,
         bookmarkedDiseases,
         toggleBookmarkDisease,
 
@@ -2110,17 +3077,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addGrowthEntry,
         addCareLog,
         updateSoilMoisture,
+        applyPlantCareSchedule,
         smartIrrigationAlerts,
+        dismissIrrigationAlert,
+        dismissAllIrrigationAlerts,
         triggerMoistureNotificationCheck,
 
         posts,
         addPost,
         likePost,
+        sharePost,
+        updatePostTradeStatus,
         togglePostSolved,
         claimPostSeed,
         addComment,
         toggleCommentSolution,
         likeComment,
+        userSocialProfile,
+        updateUserSocialProfile,
+        localTradeInquiries,
+        addLocalTradeInquiry,
+        updateLocalTradeInquiryStatus,
         seedItems,
         addSeedItem,
         claimSeedItem,
@@ -2145,6 +3122,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setWeatherCity,
         weatherAlerts,
         dismissAlert,
+        dismissAllWeatherAlerts,
+        dismissAllUrgentAlerts,
+        restoreDismissedAlerts,
+        dismissedUrgentCount,
         liveCropRecommendations,
         weatherAlertThresholds,
         updateWeatherAlertThresholds,
@@ -2161,12 +3142,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateDailyWateringReminder,
         plantsDueForWatering,
         triggerDailyWateringNotification,
+        journalPushEnabled: journalPushEnabledState,
+        toggleJournalPushEnabled,
+        triggerJournalSmartRemindersPush,
         inAppToast,
         dismissToast,
         workboxSwStatus,
         triggerWorkboxBackgroundCheck,
 
         weatherPestAlerts,
+        dismissPestAlert,
+        dismissAllPestAlerts,
         isPestPushEnabled: isPestPushEnabledState,
         togglePestPushNotifications,
         pushNotificationPermission,
@@ -2175,6 +3161,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         farmLocation,
         setFarmLocation,
+        farms,
+        activeFarm,
+        selectFarm,
+        addCustomFarm,
 
         expertThreads,
         unreadExpertCount,
@@ -2187,7 +3177,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         createExpertQAQuestion,
         addQAFollowUp,
         toggleQAHelpful,
-        toggleQAResolved
+        toggleQAResolved,
+        reloadEncryptedVault,
+        resetStateAfterErasure
       }}
     >
       {children}
